@@ -27,9 +27,17 @@ end
 
 -- Decoder entry points, read from the executable's disassembly. The first
 -- argument is unused by both; SLZ1 stops on its terminator token and takes no
--- length, SLZ2 takes the output length in $a3.
+-- length, SLZ2 takes the output length in $a3. Every executable on the eight
+-- retail discs has the decoders at the same addresses: the builds differ only
+-- in the header's region string and seven words of data at 0x80010780.
+local SLZ = { [1] = 0x800123cc, [2] = 0x80012874 }
 local DECODERS = {
-    ['SLUS_011.56'] = { [1] = 0x800123cc, [2] = 0x80012874 },
+    ['SLUS_011.56'] = SLZ,
+    ['SLUS_011.79'] = SLZ,
+    ['SLPM_863.71'] = SLZ,
+    ['SLPM_863.72'] = SLZ,
+    ['SLPM_863.79'] = SLZ,
+    ['SLPM_863.80'] = SLZ,
 }
 
 local SRC = 0x80040000

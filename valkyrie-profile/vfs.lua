@@ -280,9 +280,9 @@ end
 local discs = {
     ['SLUS_011.56'] = { region = 'US', disc = 1 },
     ['SLUS_011.79'] = { region = 'US', disc = 2 },
-    ['SLPM_863.71'] = { region = 'JP', disc = 1 }, -- v1.0 and v1.1
+    ['SLPM_863.71'] = { region = 'JP', disc = 1 }, -- v1.0
     ['SLPM_863.72'] = { region = 'JP', disc = 2 },
-    ['SLPM_863.79'] = { region = 'JP', disc = 1 }, -- v1.2
+    ['SLPM_863.79'] = { region = 'JP', disc = 1 }, -- v1.1 and v1.2
     ['SLPM_863.80'] = { region = 'JP', disc = 2 },
     ['VALKYRIE.EXE'] = { region = 'US', disc = 0 },
 }
