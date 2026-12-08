@@ -8,6 +8,9 @@
 --   3. one string made longer and one box widened: the rebuilt script parses,
 --      the changed string reads back as the new tokens, every other string and
 --      the rest of the logic are unchanged, and the box reads back widened.
+-- Simple scripts (system and menu text) go through the same three steps
+-- without boxes: identity, every string given back, one string made longer
+-- and every other string and the tags read back unchanged.
 --
 --   VP_DISC1=<disc.cue> pcsx-redux -cli -dofile valkyrie-profile/preview-test.lua
 --
@@ -23,7 +26,7 @@ if not VP.vfs.identify(iso) then
     return PCSX.quit(1)
 end
 
-local stats = { scripts = 0, identity = 0, selfRows = 0, changed = 0, boxes = 0, failures = 0, skipped = 0, accents = 0 }
+local stats = { simple = 0, scripts = 0, identity = 0, selfRows = 0, changed = 0, boxes = 0, failures = 0, skipped = 0, accents = 0 }
 
 -- Accented letters and the letter they are drawn on.
 local bases = {
@@ -73,8 +76,51 @@ local function boxesOf(logic)
     return t
 end
 
+local function checkSimple(path, v)
+    local extra = v.extra
+    if extra.style ~= 'primary' then return end -- the carc dictionary is not rebuilt
+    local bytes = tostring(v.script:readAt(v.script:size(), 0))
+    if seen[extra.key] then return end
+    seen[extra.key] = true
+    local ok, out = pcall(VP.preview.rebuild, bytes, {})
+    if not ok then return fail(path, 'identity rebuild raised ' .. tostring(out)) end
+    if out ~= bytes then return fail(path, 'identity rebuild differs') end
+    local rows = {}
+    for i = extra.first, #extra.tokens do rows[i] = { tokens = extra.tokens[i] } end
+    local ok2, out2 = pcall(VP.preview.rebuild, bytes, rows)
+    if not ok2 then return fail(path, 'self rebuild raised ' .. tostring(out2)) end
+    if out2 ~= bytes then return fail(path, 'self rebuild differs') end
+    -- A row typed in the editor has no terminator field: it must take the original's.
+    local bare = {}
+    for i = extra.first, #extra.tokens do
+        local t = {}
+        for k, tok in ipairs(extra.tokens[i]) do t[k] = tok end
+        bare[i] = { tokens = t }
+    end
+    local ok2b, out2b = pcall(VP.preview.rebuild, bytes, bare)
+    if not ok2b then return fail(path, 'bare rebuild raised ' .. tostring(out2b)) end
+    if out2b ~= bytes then return fail(path, 'a row with no terminator field changed its string') end
+    local first = extra.first
+    local longer = { terminated = extra.tokens[first].terminated }
+    for k, t in ipairs(extra.tokens[first]) do longer[k] = t end
+    for _ = 1, 7 do longer[#longer + 1] = { g = 0x41 } end
+    local ok3, out3 = pcall(VP.preview.rebuild, bytes, { [first] = { tokens = longer } })
+    if not ok3 then return fail(path, 'changed rebuild raised ' .. tostring(out3)) end
+    local a, b = VP.preview.parseSimple(bytes), VP.preview.parseSimple(out3)
+    if a.n ~= b.n or a.start ~= b.start then return fail(path, 'changed rebuild moved the table') end
+    for i = 1, a.n do
+        if a.tags[i] ~= b.tags[i] then return fail(path, 'tag ' .. i .. ' changed') end
+        local was = a.text:sub(a.offsets[i] + 1, a.offsets[i + 1])
+        local now = b.text:sub(b.offsets[i] + 1, b.offsets[i + 1])
+        local want = i == first and (VP.text.encodeTokens(longer, 'primary') .. '') or was
+        if now ~= want then return fail(path, 'string ' .. i .. ' reads back wrong') end
+    end
+    stats.simple = stats.simple + 1
+end
+
 local function check(path, v)
     local extra = v.extra
+    if extra.simple then return checkSimple(path, v) end
     local bytes = tostring(v.script:readAt(v.script:size(), 0))
     if seen[extra.key] then return end
     seen[extra.key] = true
@@ -196,13 +242,13 @@ local function walkDir(dir, path)
 end
 walkDir(VP.vfs.expand(VP.vfs.root(iso))[2], '')
 
-print(string.format('scripts=%d identity=%d self=%d changed=%d boxes=%d accents=%d skipped=%d failures=%d',
-    stats.scripts, stats.identity, stats.selfRows, stats.changed, stats.boxes, stats.accents, stats.skipped, stats.failures))
+print(string.format('simple=%d scripts=%d identity=%d self=%d changed=%d boxes=%d accents=%d skipped=%d failures=%d',
+    stats.simple, stats.scripts, stats.identity, stats.selfRows, stats.changed, stats.boxes, stats.accents, stats.skipped, stats.failures))
 if editableOut then
     editableOut:close()
     print(string.format('editable strings written: %d', stats.editable))
 end
 local pass = stats.failures == 0 and stats.scripts > 1000 and stats.identity == stats.scripts and stats.boxes > 0
-    and stats.accents > 0
+    and stats.accents > 0 and stats.simple >= 15
 print(pass and 'PASS' or 'FAIL')
 PCSX.quit(pass and 0 or 1)

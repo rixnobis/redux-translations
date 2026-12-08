@@ -1,5 +1,8 @@
 -- In-game preview of translations, with no disc rebuild.
 --
+-- Scripts are patched where the game loads them (preview.sites): rooms in the
+-- field executable, and the title and menu text of a .sarc in executable 1.
+--
 -- The field executable (file 2292) loads a room's script from the tag 4
 -- member of the room archive, in its room-archive switch (case 4 at
 -- 0x8006bdac): 0x8001226c mallocs the chunk's decompressed size, 0x800122c0
@@ -27,14 +30,30 @@ local ffi = require('ffi')
 
 local MALLOC = 0x8001fd80
 local ALLOC_RETURN = 0x800122b0 -- return address of the malloc call in 0x8001226c
-local CASE4_SCRIPT_ALLOC = 0x8006bdc0 -- return address of case 4's chunk 0 allocation
-local CASE4_SCRIPT_DONE = 0x8006bde0 -- after case 4's chunk 0 decompression
-local SCRIPT_PTR = 0x8007f1ac
-local CASE4_FONT_ALLOC = 0x8006bdf4 -- return address of case 4's chunk 1 (font) allocation
-local CASE4_FONT_DONE = 0x8006be14 -- after case 4's chunk 1 decompression
-local FONT_PTR = 0x8007f1d8
 local HEADER_SIZE = 28
 local DIGITS_SIZE = 0x33
+
+-- The places that load a script and its font. Each is a pair of steps in an
+-- executable's archive switch: `alloc` is the return address of the
+-- 0x8001226c call that allocates the chunk, `done` the instruction after the
+-- 0x800122c0 call that decompresses it, and `ptr` the global the buffer's
+-- address ends up in. A room archive's script (tag 4) keeps its font in the
+-- member's second chunk (fontFrom 'chunk'); a .sarc keeps it in the member
+-- right behind (fontFrom 'member'), which its own switch arm loads next.
+-- Executables share one load address, so a site is only trusted when the
+-- chunk allocated is a script the database has rows for.
+preview.sites = {
+    {
+        name = 'room archive, tag 4 (field executable 2292)', fontFrom = 'chunk',
+        script = { alloc = 0x8006bdc0, done = 0x8006bde0, ptr = 0x8007f1ac },
+        font = { alloc = 0x8006bdf4, done = 0x8006be14, ptr = 0x8007f1d8 },
+    },
+    {
+        name = 'sarc, tags 4 and 7 (title and menu executable 1)', fontFrom = 'member',
+        script = { alloc = 0x8003cd58, done = 0x8003cd78, ptr = 0x8005e3f8 },
+        font = { alloc = 0x8003cd94, done = 0x8003cdb4, ptr = 0x8005e400 },
+    },
+}
 
 -- Splits a room script (a string) into its parts.
 function preview.parse(s)
@@ -91,11 +110,76 @@ local function patchWord(logic, site, value)
     return logic:sub(1, o) .. ffi.string(word, 4) .. logic:sub(o + 5)
 end
 
--- Rebuilds a room script with translations. rows maps a pointer index to a
--- row ({ tokens, boxX, boxY, boxW, boxH }). Returns the new script and a list
--- of problems (box overrides that could not be applied); errors on anything
--- that would make the script unloadable.
+-- A simple script (extract_simple_script): u32 start of the text, then
+-- (u32 tag, u32 offset) pairs up to that start, then the text; every string
+-- runs from its offset to the next one's, the last to the end.
+function preview.parseSimple(s)
+    if #s < 12 then error('Not a simple script: ' .. #s .. ' bytes') end
+    local u32 = function(o)
+        local a, b, c, d = s:byte(o + 1, o + 4)
+        return a + 256 * b + 65536 * c + 16777216 * d
+    end
+    local start = u32(0)
+    if start < 12 or (start - 4) % 8 ~= 0 or start > #s then error('Not a simple script: text starts at ' .. start) end
+    local n = (start - 4) / 8
+    local tags, offsets = {}, {}
+    local textLen = #s - start
+    for i = 1, n do
+        tags[i], offsets[i] = u32(4 + 8 * (i - 1)), u32(8 + 8 * (i - 1))
+        if offsets[i] > textLen or (i > 1 and offsets[i] < offsets[i - 1]) then
+            error('Not a simple script: pointer ' .. i .. ' is out of order')
+        end
+    end
+    offsets[n + 1] = textLen
+    return { start = start, tags = tags, offsets = offsets, n = n, text = s:sub(start + 1),
+             lead = s:sub(start + 1, start + offsets[1]) }
+end
+
+-- Rebuilds a simple script: the strings with a row are encoded from its
+-- tokens, with the terminator the original range had, the others are copied.
+function preview.rebuildSimple(original, rows)
+    local p = preview.parseSimple(original)
+    local head = ffi.new('uint32_t[?]', 1 + 2 * p.n)
+    head[0] = p.start
+    local body, offset = {}, #p.lead
+    for i = 1, p.n do
+        local bytes = p.text:sub(p.offsets[i] + 1, p.offsets[i + 1])
+        local row = rows[i]
+        if row and row.tokens then
+            local toks = { terminated = row.tokens.terminated }
+            for k, t in ipairs(row.tokens) do toks[k] = t end
+            if toks.terminated == nil then
+                -- A translation typed in the editor carries no terminator of
+                -- its own: it ends the way the original string did.
+                local buf = Support.File.buffer()
+                buf:write(p.text)
+                buf:rSeek(p.offsets[i])
+                toks.terminated = VP.text.decodeTokens(buf, 'primary', p.offsets[i + 1]).terminated
+                buf:close()
+            end
+            bytes = VP.text.encodeTokens(toks, 'primary')
+        end
+        if offset > 0xffffff then error('strings are past what a pointer reaches') end
+        head[1 + 2 * (i - 1)], head[2 + 2 * (i - 1)] = p.tags[i], offset
+        body[i] = bytes
+        offset = offset + #bytes
+    end
+    -- Red arm for preview-test.lua: drop the bytes before the first string.
+    local lead = os.getenv('VP_PREVIEW_RED') == '1' and '' or p.lead
+    return ffi.string(head, 4 + 8 * p.n) .. lead .. table.concat(body), {}
+end
+
+-- Rebuilds a script with translations: a room script, or a simple one when it
+-- is not shaped like a room's. rows maps a pointer index to a row ({ tokens,
+-- boxX, boxY, boxW, boxH }). Returns the new script and a list of problems
+-- (box overrides that could not be applied); errors on anything that would
+-- make the script unloadable.
 function preview.rebuild(original, rows)
+    if not pcall(preview.parse, original) then
+        local ok, p = pcall(preview.parseSimple, original)
+        if ok then return preview.rebuildSimple(original, rows) end
+        error('neither a room script nor a simple script: ' .. tostring(p))
+    end
     local p = preview.parse(original)
     local problems = {}
     local logic = p.logic
@@ -293,29 +377,49 @@ local function grow(regs, size, bytes)
     return want
 end
 
+-- The font chunk a script chunk goes with, as it sits in RAM: the next chunk
+-- of the same member, or the member right behind it (a chunk is a 16-byte
+-- header and its payload rounded up to a word; the last chunk of a member has
+-- no next offset).
+local function fontChunkOf(site, chunk0)
+    if site.fontFrom == 'chunk' then
+        local next = r32(chunk0 + 12)
+        if next == 0 then error('the script chunk has no font chunk after it') end
+        return chunk0 + next
+    end
+    if r32(chunk0 + 12) ~= 0 then error('the script chunk is not the last of its member') end
+    return chunk0 + 16 + bit.band(r32(chunk0 + 4) + 3, bit.bnot(3))
+end
+
 local function onMalloc()
     local regs = PCSX.getRegisters()
     if regs.GPR.n.ra ~= ALLOC_RETURN then return true end
     local caller = r32(regs.GPR.n.sp + 24)
-    if caller == CASE4_SCRIPT_ALLOC then
-        pending = nil
-        local chunk0 = regs.GPR.n.a1
-        local ok, err = pcall(function()
-            local script, size = decodeChunk(chunk0)
-            local next = r32(chunk0 + 12)
-            if next == 0 then error('the script chunk has no font chunk after it') end
-            local font, fontSize = decodeChunk(chunk0 + next)
-            local entry = preview.patched(script, font)
-            if entry.error then note('script ' .. entry.key .. ': not patched, ' .. entry.error) end
-            if not entry.script then return end
-            pending = { entry = entry, script = script, size = size, font = font, fontSize = fontSize }
-            local want = grow(regs, size, entry.script)
-            note(string.format('script %s: %d strings, %d glyphs added, script %d -> %d bytes', entry.key,
-                               entry.n, entry.added, size, want))
-        end)
-        if not ok then note('script load: ' .. tostring(err)) end
-    elseif caller == CASE4_FONT_ALLOC and pending and pending.entry.font then
-        grow(regs, pending.fontSize, pending.entry.font)
+    for _, site in ipairs(preview.sites) do
+        if caller == site.script.alloc then
+            pending = nil
+            local chunk0 = regs.GPR.n.a1
+            local ok, err = pcall(function()
+                local script, size = decodeChunk(chunk0)
+                local fontAt = fontChunkOf(site, chunk0)
+                local font, fontSize = decodeChunk(fontAt)
+                local entry = preview.patched(script, font)
+                if entry.error then note('script ' .. entry.key .. ': not patched, ' .. entry.error) end
+                if not entry.script then return end
+                pending = { site = site, entry = entry, script = script, size = size, font = font, fontSize = fontSize,
+                            fontAt = fontAt }
+                local want = grow(regs, size, entry.script)
+                note(string.format('script %s: %d strings, %d glyphs added, script %d -> %d bytes', entry.key,
+                                   entry.n, entry.added, size, want))
+            end)
+            if not ok then note('script load: ' .. tostring(err)) end
+            return true
+        elseif caller == site.font.alloc then
+            if pending and pending.site == site and pending.entry.font and regs.GPR.n.a1 == pending.fontAt then
+                grow(regs, pending.fontSize, pending.entry.font)
+            end
+            return true
+        end
     end
     return true
 end
@@ -335,49 +439,54 @@ local function overwrite(pointer, original, bytes, what)
     return buf
 end
 
-local function onScriptDone()
-    if not pending then return true end
-    local p = pending
-    local at = overwrite(SCRIPT_PTR, p.script, p.entry.script, 'script ' .. p.entry.key)
-    if not at then
-        pending = nil
+local function onScriptDone(site)
+    return function()
+        if not pending or pending.site ~= site then return true end
+        local p = pending
+        local at = overwrite(site.script.ptr, p.script, p.entry.script, 'script ' .. p.entry.key)
+        if not at then
+            pending = nil
+            return true
+        end
+        p.scriptAt = at
+        if not p.entry.font then
+            pending = nil
+            preview.lastPatch = { key = p.entry.key, address = at, size = #p.entry.script, cycle = PCSX.getCPUCycles() }
+            note(string.format('script %s: patched at %08x', p.entry.key, at))
+        end
         return true
     end
-    p.scriptAt = at
-    if not p.entry.font then
-        pending = nil
-        preview.lastPatch = { key = p.entry.key, address = at, size = #p.entry.script, cycle = PCSX.getCPUCycles() }
-        note(string.format('script %s: patched at %08x', p.entry.key, at))
-    end
-    return true
 end
 
-local function onFontDone()
-    if not pending or not pending.scriptAt then return true end
-    local p = pending
-    pending = nil
-    local at = overwrite(FONT_PTR, p.font, p.entry.font, 'font of ' .. p.entry.key)
-    if not at then
-        -- The script names glyphs the font does not have: put the original back.
-        ffi.copy(mem + bit.band(p.scriptAt, 0x1fffff), p.script, #p.script)
-        note('script ' .. p.entry.key .. ': restored, its font could not be patched')
+local function onFontDone(site)
+    return function()
+        if not pending or pending.site ~= site or not pending.scriptAt then return true end
+        local p = pending
+        pending = nil
+        local at = overwrite(site.font.ptr, p.font, p.entry.font, 'font of ' .. p.entry.key)
+        if not at then
+            -- The script names glyphs the font does not have: put the original back.
+            ffi.copy(mem + bit.band(p.scriptAt, 0x1fffff), p.script, #p.script)
+            note('script ' .. p.entry.key .. ': restored, its font could not be patched')
+            return true
+        end
+        preview.lastPatch = { key = p.entry.key, address = p.scriptAt, size = #p.entry.script, font = at,
+                              cycle = PCSX.getCPUCycles() }
+        note(string.format('script %s: patched at %08x, font at %08x', p.entry.key, p.scriptAt, at))
         return true
     end
-    preview.lastPatch = { key = p.entry.key, address = p.scriptAt, size = #p.entry.script, font = at,
-                          cycle = PCSX.getCPUCycles() }
-    note(string.format('script %s: patched at %08x, font at %08x', p.entry.key, p.scriptAt, at))
-    return true
 end
 
 -- db: a VP.tdb database. Arms the breakpoints.
 function preview.arm(db)
     preview.disarm()
     preview.db = db
-    preview.breakpoints = {
-        PCSX.addBreakpoint(MALLOC, 'Exec', 4, 'VP preview', onMalloc, 'room script alloc'),
-        PCSX.addBreakpoint(CASE4_SCRIPT_DONE, 'Exec', 4, 'VP preview', onScriptDone, 'room script loaded'),
-        PCSX.addBreakpoint(CASE4_FONT_DONE, 'Exec', 4, 'VP preview', onFontDone, 'room font loaded'),
-    }
+    preview.breakpoints = { PCSX.addBreakpoint(MALLOC, 'Exec', 4, 'VP preview', onMalloc, 'script alloc') }
+    for _, site in ipairs(preview.sites) do
+        local bps = preview.breakpoints
+        bps[#bps + 1] = PCSX.addBreakpoint(site.script.done, 'Exec', 4, 'VP preview', onScriptDone(site), 'script loaded')
+        bps[#bps + 1] = PCSX.addBreakpoint(site.font.done, 'Exec', 4, 'VP preview', onFontDone(site), 'font loaded')
+    end
 end
 
 function preview.disarm()
