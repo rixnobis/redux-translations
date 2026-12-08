@@ -209,7 +209,7 @@ containers.arcgfx = function(node, file)
         local f1 = bit.band(c.tag, 0xffffff00)
         if f1 == 0x00300900 then return { 'script' } end
         if f1 == 0x00300800 then return { 'font' } end
-    end, function(s, f) return simpleScriptViewer(s, f, 'primary') end)
+    end, function(s, f) return simpleScriptViewer(s, f, 'primary', true) end)
     return children
 end
 
