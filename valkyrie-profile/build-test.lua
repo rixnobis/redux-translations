@@ -25,12 +25,12 @@ end
 local iso = PCSX.getCurrentIso()
 assert(VP.vfs.identify(iso), 'load USA disc 1 with -iso')
 
-local function writeDisc(name, db)
+local function writeDisc(name, db, options)
     local path = outDir .. '/' .. name .. '.bin'
     local out = Support.File.open(path, 'TRUNCATE')
     assert(not out:failed(), 'cannot write ' .. path)
     local lines = {}
-    local ok, n = VP.build.disc(iso, db, out, function(l) lines[#lines + 1] = l print('  ' .. l) end)
+    local ok, n = VP.build.disc(iso, db, out, function(l) lines[#lines + 1] = l print('  ' .. l) end, options or { menu = false })
     out:close()
     local cue = io.open(outDir .. '/' .. name .. '.cue', 'w')
     cue:write('FILE "' .. name .. '.bin" BINARY\r\n  TRACK 01 MODE2/2352\r\n    INDEX 01 00:00:00\r\n')
@@ -100,7 +100,7 @@ if not red then
 end
 -- Through VP.build.write, the call the Translate tab's Build disc button makes.
 local lines = {}
-local msg, n2 = VP.build.write(iso, db, outDir .. '/fr.bin', function(l) lines[#lines + 1] = l print('  ' .. l) end)
+local msg, n2 = VP.build.write(iso, db, outDir .. '/fr.bin', function(l) lines[#lines + 1] = l print('  ' .. l) end, options or { menu = false })
 print('  ' .. tostring(msg))
 local ok2 = msg ~= nil and n2 ~= nil
 db:close()
@@ -140,6 +140,84 @@ if e then
     check(text ~= nil, 'rebuilt archive decodes')
     check(text ~= nil and VP.text.fnv1a64(text) ~= extra.key, 'its script differs from the retail one')
     check(fontLen and origFontLen and fontLen > origFontLen, 'its font grew (' .. tostring(origFontLen) .. ' -> ' .. tostring(fontLen) .. ' bytes)')
+end
+
+-- The title menu (indexes 1 and 7), from the menu files of the original
+-- translation work: VP_MENU_DIR=<dir with 00001.ips and 00007.tim>, or
+-- main-menu/ next to browser.lua. VP_BUILD_RED=1 builds without them, so
+-- the checks below must FAIL.
+local function slurp(path)
+    local f = io.open(path, 'rb')
+    if not f then return nil end
+    local t = f:read('*a')
+    f:close()
+    return t
+end
+local menuDir = os.getenv('VP_MENU_DIR')
+local menu = menuDir and { ips = slurp(menuDir .. '/00001.ips'), tim = slurp(menuDir .. '/00007.tim') } or VP.build.menuFiles()
+check(menu and menu.ips and menu.tim, 'menu files present')
+if menu and menu.ips and menu.tim then
+    local mpath = os.tmpname()
+    local mdb = VP.tdb.open(mpath)
+    VP.globals.index.entries = {}
+    VP.globals.isos = { US = { CD1 = { iso = iso } }, JP = {} }
+    readIndex()
+    local lines = {}
+    local mok, mrooms = writeDisc('menu', mdb, { menu = (not red) and menu or false })
+    mdb:close()
+    os.remove(mpath)
+    check(mok == true and mrooms == 0, 'menu build succeeded with no room rebuilt')
+    local function plainOf(disc, i)
+        local en = VP.globals.index.entries[i]
+        local d = tostring(disc:open(en.lba, en.size * 2048, 'M2_FORM1'):read(en.size * 2048))
+        local chunks = VP.slz.chunks(VP.build.bufferOf(d))
+        return VP.slz.decode(chunks[1]), en
+    end
+    local orig1, orig7 = plainOf(iso, 1), plainOf(iso, 7)
+    local md = PCSX.openIso(outDir .. '/menu.cue')
+    VP.globals.index.entries = {}
+    VP.globals.isos = { US = { CD1 = { iso = md } }, JP = {} }
+    readIndex()
+    local new1, e1 = plainOf(md, 1)
+    local new7, e7 = plainOf(md, 7)
+    check(e1.lba > origEntries[1].lba and e7.lba > origEntries[7].lba, 'both menu files moved past the original data')
+    check(#new1 == #orig1, 'index 1 keeps its length (' .. #new1 .. ')')
+    -- Bytes the IPS file holds, read off it independently of build.ips.
+    local function at(d, off, hex) return d:sub(off + 1, off + #hex / 2):gsub('.', function(c) return string.format('%02x', c:byte()) end) == hex end
+    check(at(new1, 0x8034, '2178e003') and at(orig1, 0x8034, '00000000'), 'index 1: the code hook at 0x8034 is in, the nop it replaces was there')
+    check(at(new1, 0x30098, '14010a01ac') and not at(orig1, 0x30098, '14010a01ac'), 'index 1: the first coordinate record at 0x30098 is in')
+    -- Every byte that differs from retail lies inside a record of the IPS file.
+    local ranges, p = {}, 6
+    while menu.ips:sub(p, p + 2) ~= 'EOF' do
+        local off = menu.ips:byte(p) * 65536 + menu.ips:byte(p + 1) * 256 + menu.ips:byte(p + 2)
+        local size = menu.ips:byte(p + 3) * 256 + menu.ips:byte(p + 4)
+        p = p + 5
+        ranges[#ranges + 1] = { off, size }
+        p = p + size
+    end
+    local differ, outside = 0, 0
+    for k = 0, #orig1 - 1 do
+        if orig1:byte(k + 1) ~= new1:byte(k + 1) then
+            differ = differ + 1
+            local inside = false
+            for _, r in ipairs(ranges) do
+                if k >= r[1] and k < r[1] + r[2] then inside = true break end
+            end
+            if not inside then outside = outside + 1 end
+        end
+    end
+    check(differ > 0 and outside == 0, string.format('index 1 differs from retail inside the %d IPS records only (%d bytes differ, %d outside)', #ranges, differ, outside))
+    check(new7 == menu.tim and #new7 ~= #orig7, 'index 7 holds the replacement texture (' .. #orig7 .. ' -> ' .. #new7 .. ' bytes)')
+    local same = 0
+    local total = 0
+    for k, o in pairs(origEntries) do
+        if k ~= 1 and k ~= 7 then
+            total = total + 1
+            local a = VP.globals.index.entries[k]
+            if a and a.lba == o.lba and a.size == o.size then same = same + 1 end
+        end
+    end
+    check(total > 0 and same == total, string.format('every other index entry unchanged (%d of %d)', same, total))
 end
 
 print(string.format('%d passed, %d failed', results.pass, results.fail))

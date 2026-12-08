@@ -3,8 +3,10 @@
 -- The original layout is kept sector for sector. Only two things change: a
 -- room archive whose script or font the translation database changes is
 -- rebuilt and written after the end of VALKYRIE.BIN, and its index entry is
--- pointed there. Everything else is copied, so the disc's own files keep the
--- positions they had on the retail disc.
+-- pointed there; the same goes for the title menu's two files (indexes 1 and
+-- 7) when the menu files are present, see build.menuFiles. Everything else
+-- is copied, so the disc's own files keep the positions they had on the
+-- retail disc.
 --
 --   local ok, err = VP.build.disc(PCSX.getCurrentIso(), db, out)
 --
@@ -114,6 +116,57 @@ function build.room(file, db)
     return packArchive(members), problems
 end
 
+-- An IPS patch applied to data: 'PATCH', records (3-byte offset, 2-byte size
+-- and the bytes; size 0 is a run of 2-byte length and a fill byte), 'EOF'.
+-- A record past the end of data is an error: the patch is for another file.
+function build.ips(data, patch)
+    if patch:sub(1, 5) ~= 'PATCH' then error('not an IPS patch') end
+    local buf = ffi.new('uint8_t[?]', #data)
+    ffi.copy(buf, data, #data)
+    local pos, records = 6, 0
+    local function be(n)
+        local v = 0
+        for k = 0, n - 1 do v = v * 256 + patch:byte(pos + k) end
+        pos = pos + n
+        return v
+    end
+    while patch:sub(pos, pos + 2) ~= 'EOF' do
+        local offset, size = be(3), be(2)
+        local bytes
+        if size == 0 then
+            local run = be(2)
+            bytes = string.rep(patch:sub(pos, pos), run)
+            pos = pos + 1
+        else
+            bytes = patch:sub(pos, pos + size - 1)
+            if #bytes ~= size then error('IPS record ' .. records + 1 .. ' is cut short') end
+            pos = pos + size
+        end
+        if offset + #bytes > #data then error(string.format('IPS record %d writes past the file (%x + %d > %d)', records + 1, offset, #bytes, #data)) end
+        ffi.copy(buf + offset, bytes, #bytes)
+        records = records + 1
+    end
+    return ffi.string(buf, #data), records
+end
+
+-- The title menu's files from the original translation work: an IPS patch
+-- for index 1 (the main overlay: it moves menu items and carries two code
+-- changes) and the replacement menu texture for index 7. They are game
+-- data, so they ship in the release zip under main-menu/ and never in the
+-- repository. Returns the two files, or nil when the zip does not carry them.
+build.menuIndexes = { ips = 1, tim = 7 }
+function build.menuFiles()
+    local ips, tim = VP.readFile('main-menu/00001.ips'), VP.readFile('main-menu/00007.tim')
+    if ips and tim then return { ips = ips, tim = tim } end
+end
+
+-- The plain content of file i as an SLZ container's single chunk.
+local function singleChunk(member)
+    local chunks = VP.slz.chunks(build.bufferOf(member))
+    if #chunks ~= 1 then error('expected one SLZ chunk, found ' .. #chunks) end
+    return VP.slz.decode(chunks[1])
+end
+
 local function bcd(v) return math.floor(v / 10) * 16 + v % 10 end
 
 -- Writes entry i of the index into the 13 index sectors (a string), keeping
@@ -138,9 +191,11 @@ local function setEntry(index, i, lba, size)
 end
 
 
--- Builds the disc. Returns true, or nil and an error. report (optional) is
--- called with one line per rebuilt room.
-function build.disc(iso, db, out, report)
+-- Builds the disc. Returns true and the number of rooms rebuilt, or nil and
+-- an error. report (optional) is called with one line per rebuilt room and
+-- per menu file. options.menu overrides build.menuFiles() ({ips=, tim=}, or
+-- false for no menu change).
+function build.disc(iso, db, out, report, options)
     report = report or function() end
     local disc = VP.vfs.identify(iso)
     if not disc or disc.region ~= 'US' or disc.disc ~= 1 then return nil, 'not Valkyrie Profile USA disc 1' end
@@ -171,6 +226,27 @@ function build.disc(iso, db, out, report)
                 report(string.format('room %d: %d -> %d sectors at LBA %d, %d fit problem(s)', i, entry.size, n, next, #problems))
                 next = next + n
             end
+        end
+    end
+
+    local roomCount = #appended
+    -- The title menu, when the menu files are at hand: index 1 patched and
+    -- index 7 replaced, each re-encoded as SLZ2 and appended like a room.
+    local menu = options and options.menu
+    if menu == nil then menu = build.menuFiles() end
+    if menu then
+        for _, kind in ipairs({ 'ips', 'tim' }) do
+            local i = build.menuIndexes[kind]
+            local entry = VP.globals.index.entries[i]
+            local file = tostring(iso:open(entry.lba, entry.size * SECTOR, 'M2_FORM1'):read(entry.size * SECTOR))
+            local plain, records = singleChunk(file), 0
+            if kind == 'ips' then plain, records = build.ips(plain, menu.ips) else plain = menu.tim end
+            local bytes = build.reslz(file, { plain })
+            local n = sectors(#bytes)
+            index = setEntry(index, i, next, n)
+            appended[#appended + 1] = { lba = next, data = bytes, name = string.format('MENU%04d', i) }
+            report(string.format('menu file %d (%s): %d -> %d sectors at LBA %d', i, kind == 'ips' and records .. ' IPS record(s)' or 'replacement texture', entry.size, n, next))
+            next = next + n
         end
     end
 
@@ -214,7 +290,7 @@ function build.disc(iso, db, out, report)
     rest:setAnchorLBA(150 + INDEX_SECTORS)
     rest:setSkip(true)
     for k, a in ipairs(appended) do
-        local node = builder:createFile(root, string.format('ROOM%04d', k), build.bufferOf(a.data))
+        local node = builder:createFile(root, a.name or string.format('ROOM%04d', k), build.bufferOf(a.data))
         node:setAnchorLBA(a.lba)
         node:setSkip(true)
     end
@@ -223,15 +299,15 @@ function build.disc(iso, db, out, report)
     -- Landing zone past the end of the volume for the drive's seeks.
     local blank = string.rep('\0', SECTOR)
     for _ = 1, TAIL_PAD do builder:writeSector(blank) end
-    return true, #appended
+    return true, roomCount
 end
 
 -- Writes path (a .bin) and a .cue beside it. Returns a line saying what was
 -- written, or nil and an error.
-function build.write(iso, db, path, report)
+function build.write(iso, db, path, report, options)
     local out = Support.File.open(path, 'TRUNCATE')
     if out:failed() then return nil, 'cannot write ' .. path end
-    local ok, n = build.disc(iso, db, out, report)
+    local ok, n = build.disc(iso, db, out, report, options)
     out:close()
     if not ok then return nil, 'build failed: ' .. tostring(n) end
     local name = path:match('[^/\\]+$')
