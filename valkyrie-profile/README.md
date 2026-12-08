@@ -43,14 +43,18 @@ font, mixed with control codes (`text.lua`, documented in `tags.lua`).
   ImGui tab) and `translate-web.lua` (the web page, with `../common/web.lua` and
   `../common/rich-text.js`).
   `glyph-editor.lua` and `translate-web-glyphs.lua` are the glyph editors.
-- `preview.lua` rebuilds a room script from the database and patches it into
-  RAM when the game loads that room, so a translation shows in game with no
-  disc rebuild.
+- `preview.lua` rebuilds a room script, or the script of a `.sarc` (the title
+  and menu text, such as the difficulty screen), from the database and patches
+  it into RAM when the game loads it, so a translation shows in game with no
+  disc rebuild. `preview-simple-ingame-test.lua` plays the difficulty screen.
 - `build.lua` writes a new disc through `PCSX.isoBuilder`: every file stays
-  where the retail disc has it, each room archive the database changes is
-  rebuilt and written after the end of `VALKYRIE.BIN`, and its index entry
-  is pointed there. `build-test.lua` builds one and reads it back, and
-  `preview-ingame-test.lua` with `VP_INGAME_BUILT=1` plays it to the line.
+  where the retail disc has it, each room archive and `.sarc` the database
+  changes is rebuilt and written after the end of `VALKYRIE.BIN`, and its index entry
+  is pointed there. `build-test.lua` and `build-simple-test.lua` build one and
+  read it back; `preview-ingame-test.lua` with `VP_INGAME_BUILT=1` plays
+  `build-test.lua`'s disc to the room 3613 line, and the index 6 disc of
+  `build-simple-test.lua` is checked through the preview in
+  `preview-simple-ingame-test.lua`.
 - `jp.lua` and `jpmatch.lua` show the Japanese script beside the English one
   when a Japanese disc is given.
 - `images.lua`, `sounds.lua` and `loadlog.lua` are viewers and a file load

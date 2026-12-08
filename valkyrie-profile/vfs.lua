@@ -84,13 +84,16 @@ local function roomScriptViewer(script, font, index, region)
     return viewer, logicViewer, VP.translate.viewer(viewer)
 end
 
-local function simpleScriptViewer(script, font, style)
-    local viewer = { name = 'Script', first = 1 }
+-- translatable: the script is one the preview and the build rewrite (a .sarc's),
+-- so it gets a Translate tab like a room script.
+local function simpleScriptViewer(script, font, style, translatable)
+    local viewer = { name = 'Script', first = 1, script = script, fontFile = font }
     viewer.load = function()
         local ptrs, extra = extract_simple_script('script', script, font, style)
         viewer.extra = extra
         return ptrs
     end
+    if translatable then return viewer, VP.translate.viewer(viewer) end
     return viewer
 end
 
@@ -186,7 +189,7 @@ containers.arcroom = function(node, file)
         pairScripts(children, function(c)
             if c.tag == 4 then return { 'script', 'font' } end
             if c.tag == 7 then return { 'font' } end
-        end, function(s, f) return simpleScriptViewer(s, f, 'primary') end)
+        end, function(s, f) return simpleScriptViewer(s, f, 'primary', true) end)
     end
     return children
 end
