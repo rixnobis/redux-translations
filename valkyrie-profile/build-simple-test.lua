@@ -143,10 +143,22 @@ if e then
         local o = VP.preview.parseSimple(tostring(v.script:readAt(v.script:size(), 0)))
         check(p.n == o.n and p.start == o.start, 'the pointer table keeps its size')
         local same2 = 0
+        -- Each translated string read back through the rebuilt font is the
+        -- text that was asked for, not just some other text.
+        local sf, ff = Support.File.buffer(), Support.File.buffer()
+        sf:write(script)
+        ff:write(font)
+        local _, rextra = extract_simple_script('rebuilt', sf, ff, 'primary')
+        local rlookup = resolveFont(rextra.font)
         for i = 1, p.n do
             local a = p.text:sub(p.offsets[i] + 1, p.offsets[i + 1])
             local b = o.text:sub(o.offsets[i] + 1, o.offsets[i + 1])
-            if rows[i] then check(a ~= b, 'string ' .. i .. ' changed') elseif a == b then same2 = same2 + 1 end
+            if rows[i] then
+                local got = VP.text.toEditable(rextra.tokens[i], rlookup, 'primary')
+                check(got == rows[i], 'string ' .. i .. ' reads back as ' .. rows[i] .. ' (got ' .. got .. ')')
+            elseif a == b then
+                same2 = same2 + 1
+            end
         end
         check(same2 == p.n - translated, 'every other string is byte for byte the original')
         check(nf ~= nil, 'the new font parses')

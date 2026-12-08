@@ -51,8 +51,10 @@ font, mixed with control codes (`text.lua`, documented in `tags.lua`).
   where the retail disc has it, each room archive and `.sarc` the database
   changes is rebuilt and written after the end of `VALKYRIE.BIN`, and its index entry
   is pointed there. `build-test.lua` and `build-simple-test.lua` build one and
-  read it back, and
-  `preview-ingame-test.lua` with `VP_INGAME_BUILT=1` plays it to the line.
+  read it back; `preview-ingame-test.lua` with `VP_INGAME_BUILT=1` plays
+  `build-test.lua`'s disc to the room 3613 line, and the index 6 disc of
+  `build-simple-test.lua` is checked through the preview in
+  `preview-simple-ingame-test.lua`.
 - `jp.lua` and `jpmatch.lua` show the Japanese script beside the English one
   when a Japanese disc is given.
 - `images.lua`, `sounds.lua` and `loadlog.lua` are viewers and a file load

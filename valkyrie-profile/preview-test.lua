@@ -82,12 +82,12 @@ local function checkSimple(path, v)
     local bytes = tostring(v.script:readAt(v.script:size(), 0))
     if seen[extra.key] then return end
     seen[extra.key] = true
-    local ok, out = pcall(VP.preview.rebuild, bytes, {})
+    local ok, out = pcall(VP.preview.rebuild, bytes, {}, 'simple')
     if not ok then return fail(path, 'identity rebuild raised ' .. tostring(out)) end
     if out ~= bytes then return fail(path, 'identity rebuild differs') end
     local rows = {}
     for i = extra.first, #extra.tokens do rows[i] = { tokens = extra.tokens[i] } end
-    local ok2, out2 = pcall(VP.preview.rebuild, bytes, rows)
+    local ok2, out2 = pcall(VP.preview.rebuild, bytes, rows, 'simple')
     if not ok2 then return fail(path, 'self rebuild raised ' .. tostring(out2)) end
     if out2 ~= bytes then return fail(path, 'self rebuild differs') end
     -- A row typed in the editor has no terminator field: it must take the original's.
@@ -97,14 +97,14 @@ local function checkSimple(path, v)
         for k, tok in ipairs(extra.tokens[i]) do t[k] = tok end
         bare[i] = { tokens = t }
     end
-    local ok2b, out2b = pcall(VP.preview.rebuild, bytes, bare)
+    local ok2b, out2b = pcall(VP.preview.rebuild, bytes, bare, 'simple')
     if not ok2b then return fail(path, 'bare rebuild raised ' .. tostring(out2b)) end
     if out2b ~= bytes then return fail(path, 'a row with no terminator field changed its string') end
     local first = extra.first
     local longer = { terminated = extra.tokens[first].terminated }
     for k, t in ipairs(extra.tokens[first]) do longer[k] = t end
     for _ = 1, 7 do longer[#longer + 1] = { g = 0x41 } end
-    local ok3, out3 = pcall(VP.preview.rebuild, bytes, { [first] = { tokens = longer } })
+    local ok3, out3 = pcall(VP.preview.rebuild, bytes, { [first] = { tokens = longer } }, 'simple')
     if not ok3 then return fail(path, 'changed rebuild raised ' .. tostring(out3)) end
     local a, b = VP.preview.parseSimple(bytes), VP.preview.parseSimple(out3)
     if a.n ~= b.n or a.start ~= b.start then return fail(path, 'changed rebuild moved the table') end

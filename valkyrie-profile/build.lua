@@ -102,7 +102,7 @@ function build.room(file, db)
             for i, c in ipairs(VP.slz.chunks(build.bufferOf(m.data))) do chunks[i] = VP.slz.decode(c) end
             local saved = VP.preview.db
             VP.preview.db = db
-            local entry = VP.preview.patched(chunks[1], chunks[2])
+            local entry = VP.preview.patched(chunks[1], chunks[2], 'room')
             VP.preview.db = saved
             if entry.error then error('script ' .. entry.key .. ': ' .. entry.error) end
             if entry.script then
@@ -135,7 +135,7 @@ function build.sarc(file, db)
             if font then
                 local saved = VP.preview.db
                 VP.preview.db = db
-                local entry = VP.preview.patched(chunks[1], font)
+                local entry = VP.preview.patched(chunks[1], font, 'simple')
                 VP.preview.db = saved
                 if entry.error then error('script ' .. entry.key .. ': ' .. entry.error) end
                 if entry.script then

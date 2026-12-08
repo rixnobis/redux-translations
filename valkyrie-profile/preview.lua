@@ -44,12 +44,12 @@ local DIGITS_SIZE = 0x33
 -- chunk allocated is a script the database has rows for.
 preview.sites = {
     {
-        name = 'room archive, tag 4 (field executable 2292)', fontFrom = 'chunk',
+        name = 'room archive, tag 4 (field executable 2292)', fontFrom = 'chunk', kind = 'room',
         script = { alloc = 0x8006bdc0, done = 0x8006bde0, ptr = 0x8007f1ac },
         font = { alloc = 0x8006bdf4, done = 0x8006be14, ptr = 0x8007f1d8 },
     },
     {
-        name = 'sarc, tags 4 and 7 (title and menu executable 1)', fontFrom = 'member',
+        name = 'sarc, tags 4 and 7 (title and menu executable 1)', fontFrom = 'member', kind = 'simple',
         script = { alloc = 0x8003cd58, done = 0x8003cd78, ptr = 0x8005e3f8 },
         font = { alloc = 0x8003cd94, done = 0x8003cdb4, ptr = 0x8005e400 },
     },
@@ -169,17 +169,15 @@ function preview.rebuildSimple(original, rows)
     return ffi.string(head, 4 + 8 * p.n) .. lead .. table.concat(body), {}
 end
 
--- Rebuilds a script with translations: a room script, or a simple one when it
--- is not shaped like a room's. rows maps a pointer index to a row ({ tokens,
--- boxX, boxY, boxW, boxH }). Returns the new script and a list of problems
--- (box overrides that could not be applied); errors on anything that would
--- make the script unloadable.
-function preview.rebuild(original, rows)
-    if not pcall(preview.parse, original) then
-        local ok, p = pcall(preview.parseSimple, original)
-        if ok then return preview.rebuildSimple(original, rows) end
-        error('neither a room script nor a simple script: ' .. tostring(p))
-    end
+-- Rebuilds a script with translations. kind is 'room' (the default) or
+-- 'simple': the caller knows which loader the script came from, and no length
+-- check can tell the two layouts apart for certain. rows maps a pointer index
+-- to a row ({ tokens, boxX, boxY, boxW, boxH }). Returns the new script and a
+-- list of problems (box overrides that could not be applied); errors on
+-- anything that would make the script unloadable.
+function preview.rebuild(original, rows, kind)
+    if kind == 'simple' then return preview.rebuildSimple(original, rows) end
+    if kind ~= nil and kind ~= 'room' then error('unknown script kind ' .. tostring(kind)) end
     local p = preview.parse(original)
     local problems = {}
     local logic = p.logic
@@ -338,7 +336,8 @@ end
 -- The patch for a room's original script and font, read from the database
 -- every time the room loads, so a save shows the next time the room is entered:
 -- { key, n, script, font, added, problems, error }, script nil when nothing applies.
-function preview.patched(script, font)
+-- kind is preview.rebuild's.
+function preview.patched(script, font, kind)
     local key = VP.text.fnv1a64(script)
     local entry = { key = key, n = 0 }
     local db = preview.db
@@ -348,7 +347,7 @@ function preview.patched(script, font)
     if n == 0 then return entry end
     local ok, err = pcall(function()
         local resolved, newFont, added = preview.resolveChars(rows, font, db.charset and db:charset())
-        local bytes, problems = preview.rebuild(script, resolved)
+        local bytes, problems = preview.rebuild(script, resolved, kind)
         entry.script, entry.font, entry.added, entry.problems = bytes, newFont, added, problems
     end)
     if not ok then entry.error = tostring(err) end
@@ -403,7 +402,7 @@ local function onMalloc()
                 local script, size = decodeChunk(chunk0)
                 local fontAt = fontChunkOf(site, chunk0)
                 local font, fontSize = decodeChunk(fontAt)
-                local entry = preview.patched(script, font)
+                local entry = preview.patched(script, font, site.kind)
                 if entry.error then note('script ' .. entry.key .. ': not patched, ' .. entry.error) end
                 if not entry.script then return end
                 pending = { site = site, entry = entry, script = script, size = size, font = font, fontSize = fontSize,
