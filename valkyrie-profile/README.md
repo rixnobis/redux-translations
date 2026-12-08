@@ -5,10 +5,16 @@ over the disc's files, a Translate tab per room script backed by a sqlite
 translation database, the same tool as a web page served by Redux, and a
 preview that shows a saved translation in the game's own textbox.
 
-The release zip is built by `tools/make-zip.sh <font-database.lua> <out.zip>`.
+The release zip is built by `tools/make-zip.sh <font-database.lua> <out.zip> [main-menu-dir]`.
 `font-database.lua` is the game's font with the character each glyph stands
 for; it is game data, so it ships in the zip and never in this repository.
 To run from a source tree, put a copy next to `browser.lua`.
+
+The title menu is two files of the original translation, `00001.ips` (patch
+for the main overlay, index 1: menu item positions and two code changes) and
+`00007.tim` (the replacement menu texture, index 7). They are game data too:
+the optional third argument is the directory holding them, they land in the
+zip's `main-menu/`, and Build disc applies them when they are there.
 
 ## How the game stores its text
 
