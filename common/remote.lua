@@ -81,6 +81,22 @@ local function flat(form)
     return t
 end
 
+-- This build's web server fills request.form only for multipart/form-data
+-- (and then with part headers, not values). A urlencoded POST arrives as the
+-- raw string request.body, so read the fields from there when form is empty.
+local function formOf(request)
+    if next(request.form or {}) == nil and type(request.body) == 'string' then
+        local t = {}
+        for pair in request.body:gmatch('[^&]+') do
+            local k, v = pair:match('^([^=]*)=?(.*)$')
+            local function dec(s) return (s:gsub('%+', ' '):gsub('%%(%x%x)', function(h) return string.char(tonumber(h, 16)) end)) end
+            t[dec(k)] = { dec(v) }
+        end
+        return t
+    end
+    return request.form
+end
+
 local function reply(status, body)
     local text = ({ [200] = 'OK', [400] = 'Bad Request', [401] = 'Unauthorized', [409] = 'Conflict' })[status] or ''
     body = body or ''
@@ -99,7 +115,7 @@ function remote.handler(backend, auth)
         local who, why = auth:authenticate(request)
         if not who then return reply(401, why or 'unauthenticated') end
         local ok, res = pcall(function()
-            local f = flat(request.form)
+            local f = flat(formOf(request))
             local op = f.op
             if op == 'get' then
                 local rec = backend:get(f.key, tonumber(f.idx))
