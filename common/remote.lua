@@ -23,7 +23,11 @@
 -- each value tagged s: (string) or n: (number). Responses are one such
 -- encoded record per line.
 --
--- Statuses: 200 ok; 409 a put whose expected version is stale, the body being
+-- Settings and glyph records (getSetting, setSetting, getGlyph,
+-- compareAndSetGlyph, glyphs, glyphHistory) use the same encoding; a setting's
+-- value travels as the one-field record { value = ... }.
+--
+-- Statuses: 200 ok; 409 a put (string or glyph) whose expected version is stale, the body being
 -- the stored record (empty when none); 401 not authenticated; 400 a request
 -- this code cannot read.
 
@@ -112,6 +116,24 @@ function remote.handler(backend, auth)
                 return reply(200, lines(backend:query(filter)))
             elseif op == 'history' then
                 return reply(200, lines(backend:history(f.key, tonumber(f.idx))))
+            elseif op == 'getSetting' then
+                local v = backend:getSetting(f.name)
+                return reply(200, v ~= nil and remote.encode({ value = v }) or '')
+            elseif op == 'setSetting' then
+                backend:setSetting(f.name, remote.decode(f.rec).value)
+                return reply(200, '')
+            elseif op == 'getGlyph' then
+                local rec = backend:getGlyph(f.lang, f.ch)
+                return reply(200, rec and remote.encode(rec) or '')
+            elseif op == 'putGlyph' then
+                local rec = auth:stamp(who, remote.decode(f.rec))
+                local stored, cur = backend:compareAndSetGlyph(rec, tonumber(f.expected), tonumber(f.now))
+                if stored then return reply(200, remote.encode(cur)) end
+                return reply(409, cur and remote.encode(cur) or '')
+            elseif op == 'glyphs' then
+                return reply(200, lines(backend:glyphs(f.lang, tonumber(f.deleted) == 1)))
+            elseif op == 'glyphHistory' then
+                return reply(200, lines(backend:glyphHistory(f.lang, f.ch)))
             end
             return reply(400, 'unknown op')
         end)
@@ -172,6 +194,42 @@ end
 
 function client:history(key, idx)
     local status, body = self:call({ op = 'history', key = key, idx = idx })
+    check(status, body)
+    return split(body)
+end
+
+function client:getSetting(name)
+    local status, body = self:call({ op = 'getSetting', name = name })
+    check(status, body)
+    local r = split(body)[1]
+    return r and r.value
+end
+
+function client:setSetting(name, value)
+    local status, body = self:call({ op = 'setSetting', name = name, rec = remote.encode({ value = value }) })
+    check(status, body)
+end
+
+function client:getGlyph(lang, ch)
+    local status, body = self:call({ op = 'getGlyph', lang = lang, ch = ch })
+    check(status, body)
+    return split(body)[1]
+end
+
+function client:compareAndSetGlyph(rec, expectedVersion, now)
+    local status, body = self:call({ op = 'putGlyph', rec = remote.encode(rec), expected = expectedVersion, now = now })
+    check(status, body)
+    return status == 200, split(body)[1]
+end
+
+function client:glyphs(lang, deleted)
+    local status, body = self:call({ op = 'glyphs', lang = lang, deleted = deleted and 1 or 0 })
+    check(status, body)
+    return split(body)
+end
+
+function client:glyphHistory(lang, ch)
+    local status, body = self:call({ op = 'glyphHistory', lang = lang, ch = ch })
     check(status, body)
     return split(body)
 end

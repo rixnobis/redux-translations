@@ -82,6 +82,55 @@ local refused = pcall(bad.put, bad, { key = 'k2', idx = 1, tokens = { { ch = 'Z'
 eq('bad token raises', refused, false)
 eq('nothing written', marie:get('k2', 1), nil)
 
+-- Settings roundtrip through the wire.
+eq('unset setting is nil', marie.backend:getSetting('nope'), nil)
+eq('default target language', marie.backend:getSetting('target_language'), 'fr')
+marie.backend:setSetting('target_language', 'de')
+eq('setting read by the other translator', jean.backend:getSetting('target_language'), 'de')
+marie.backend:setSetting('target_language', 'fr')
+eq('setting overwritten', jean.backend:getSetting('target_language'), 'fr')
+
+-- Glyphs: write, stale write, history with two authors.
+local g1 = { lang = 'fr', ch = 'e', width = 8, height = 12, data = 'abc', author = 'jean', note = 'n' }
+local gok, gs = marie.backend:compareAndSetGlyph(g1, 0, 100)
+eq('glyph write ok', gok, true)
+eq('glyph author stamped from the token', gs and gs.author, 'marie')
+eq('glyph version 1', gs and gs.version, 1)
+local g2 = { lang = 'fr', ch = 'e', width = 9, height = 12, data = 'abd' }
+local gok2, gs2 = jean.backend:compareAndSetGlyph(g2, 1, 200)
+eq('glyph v1 -> v2', gok2, true)
+eq('glyph v2 author', gs2 and gs2.author, 'jean')
+local gok3, gcur = marie.backend:compareAndSetGlyph({ lang = 'fr', ch = 'e', width = 7, height = 12, data = 'zzz' }, 1, 300)
+eq('stale glyph write is false', gok3, false)
+eq('stale glyph returns stored row author', gcur and gcur.author, 'jean')
+eq('stale glyph returns stored row version', gcur and gcur.version, 2)
+eq('stale glyph returns stored data', gcur and gcur.data, 'abd')
+local gg = jean.backend:getGlyph('fr', 'e')
+eq('getGlyph width', gg and gg.width, 9)
+eq('getGlyph missing', jean.backend:getGlyph('fr', 'q'), nil)
+local gh = jean.backend:glyphHistory('fr', 'e')
+eq('glyph history length', #gh, 2)
+eq('glyph history v1 author', gh[1] and gh[1].author, 'marie')
+eq('glyph history v2 author', gh[2] and gh[2].author, 'jean')
+eq('glyphs lists live', #marie.backend:glyphs('fr'), 1)
+marie.backend:compareAndSetGlyph({ lang = 'fr', ch = 'e', width = 9, height = 12, data = 'abd', deletedAt = 400 }, 2, 400)
+eq('glyphs hides deleted', #marie.backend:glyphs('fr'), 0)
+eq('glyphs can include deleted', #marie.backend:glyphs('fr', true), 1)
+
+-- Binary-safe: every byte, plus & = newline and percent, through encode/decode and the wire.
+local bytes = {}
+for i = 0, 255 do bytes[#bytes + 1] = string.char(i) end
+local bin = table.concat(bytes) .. '&=\n&&==%25\r\n'
+local back = remote.decode(remote.encode({ data = bin, n = 1.5 }))
+eq('encode/decode binary', back.data, bin)
+eq('encode/decode number', back.n, 1.5)
+eq('encoded record has no raw newline', remote.encode({ data = bin }):find('\n', 1, true), nil)
+local bok = marie.backend:compareAndSetGlyph({ lang = 'fr', ch = 'b', width = 8, height = 16, data = bin }, 0, 500)
+eq('binary glyph written', bok, true)
+local bb = jean.backend:getGlyph('fr', 'b')
+eq('binary glyph survives the wire and the database', bb and bb.data, bin)
+eq('binary glyph length', bb and #bb.data, #bin)
+
 os.remove(path)
 print(string.format('%d passed, %d failed', pass, fail))
 PCSX.quit(fail > 0 and 1 or 0)
