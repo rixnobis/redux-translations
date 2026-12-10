@@ -1,0 +1,256 @@
+-- A translation database shared through Redux's web server.
+--
+-- Two halves over one wire format:
+--
+--   local remote = require 'remote'
+--   -- server, on the machine that holds the database:
+--   PCSX.WebServer.Handlers['tdb'] = remote.handler(backend, auth)
+--   -- client, anywhere; tdb.open { backend = 'remote', ... } goes through this:
+--   local b = remote.client { transport = fn, token = '...' }
+--   b:get(key, idx); b:compareAndSet(rec, expectedVersion, now); b:query(filter); b:history(key, idx)
+--
+-- backend is a tdb backend (common/tdb.lua: get, compareAndSet, query, history).
+-- auth is common/auth.lua's interface: auth:authenticate(request) returns the
+-- translator's name or nil and a reason; auth:stamp(name, rec) returns the
+-- record with its author set from that name. Every request is authenticated
+-- first; a refusal answers 401 and touches nothing. The author of a write is
+-- always the authenticated translator, whatever author the request names.
+--
+-- The client's transport takes a request table ({ method, headers, form }, the
+-- shape Redux hands a Lua handler, form values being lists) and returns the
+-- HTTP status and body. Requests are application/x-www-form-urlencoded: the
+-- operation in the form field `op`, a record as one field per record field,
+-- each value tagged s: (string) or n: (number). Responses are one such
+-- encoded record per line.
+--
+-- Settings and glyph records (getSetting, setSetting, getGlyph,
+-- compareAndSetGlyph, glyphs, glyphHistory) use the same encoding; a setting's
+-- value travels as the one-field record { value = ... }.
+--
+-- Statuses: 200 ok; 409 a put (string or glyph) whose expected version is stale, the body being
+-- the stored record (empty when none); 401 not authenticated; 400 a request
+-- this code cannot read.
+
+local remote = {}
+
+local function esc(s)
+    return (tostring(s):gsub('[^%w%-%._~]', function(c) return string.format('%%%02X', c:byte()) end))
+end
+local function unesc(s)
+    return (s:gsub('%%(%x%x)', function(h) return string.char(tonumber(h, 16)) end))
+end
+
+local function tagged(v)
+    if type(v) == 'number' then return 'n:' .. string.format('%.17g', v) end
+    return 's:' .. tostring(v)
+end
+local function untag(s)
+    local kind, rest = s:sub(1, 2), s:sub(3)
+    if kind == 'n:' then return tonumber(rest) end
+    if kind == 's:' then return rest end
+    error('bad value tag', 0)
+end
+
+-- A record (flat table of strings and numbers) as one line of key=value&....
+function remote.encode(rec)
+    local parts = {}
+    for k, v in pairs(rec) do parts[#parts + 1] = esc(k) .. '=' .. esc(tagged(v)) end
+    table.sort(parts)
+    return table.concat(parts, '&')
+end
+
+function remote.decode(line)
+    local rec = {}
+    for pair in line:gmatch('[^&]+') do
+        local k, v = pair:match('^([^=]*)=(.*)$')
+        if not k then error('bad field', 0) end
+        rec[unesc(k)] = untag(unesc(v))
+    end
+    return rec
+end
+
+local function first(v)
+    if type(v) == 'table' then return v[1] end
+    return v
+end
+
+-- A form (values as lists, as Redux hands them) as a flat table.
+local function flat(form)
+    local t = {}
+    for k, v in pairs(form or {}) do t[k] = first(v) end
+    return t
+end
+
+-- This build's web server fills request.form only for multipart/form-data
+-- (and then with part headers, not values). A urlencoded POST arrives as the
+-- raw string request.body, so read the fields from there when form is empty.
+local function formOf(request)
+    if next(request.form or {}) == nil and type(request.body) == 'string' then
+        local t = {}
+        for pair in request.body:gmatch('[^&]+') do
+            local k, v = pair:match('^([^=]*)=?(.*)$')
+            local function dec(s) return (s:gsub('%+', ' '):gsub('%%(%x%x)', function(h) return string.char(tonumber(h, 16)) end)) end
+            t[dec(k)] = { dec(v) }
+        end
+        return t
+    end
+    return request.form
+end
+
+local function reply(status, body)
+    local text = ({ [200] = 'OK', [400] = 'Bad Request', [401] = 'Unauthorized', [409] = 'Conflict' })[status] or ''
+    body = body or ''
+    return string.format('HTTP/1.1 %d %s\r\nContent-Length: %d\r\n\r\n%s', status, text, #body, body)
+end
+
+local function lines(list)
+    local out = {}
+    for i, rec in ipairs(list) do out[i] = remote.encode(rec) end
+    return table.concat(out, '\n')
+end
+
+-- The Lua handler for Redux's web server.
+function remote.handler(backend, auth)
+    return function(request)
+        local who, why = auth:authenticate(request)
+        if not who then return reply(401, why or 'unauthenticated') end
+        local ok, res = pcall(function()
+            local f = flat(formOf(request))
+            local op = f.op
+            if op == 'get' then
+                local rec = backend:get(f.key, tonumber(f.idx))
+                return reply(200, rec and remote.encode(rec) or '')
+            elseif op == 'put' then
+                local rec = remote.decode(f.rec)
+                rec = auth:stamp(who, rec)
+                local stored, cur = backend:compareAndSet(rec, tonumber(f.expected), tonumber(f.now))
+                if stored then return reply(200, remote.encode(cur)) end
+                return reply(409, cur and remote.encode(cur) or '')
+            elseif op == 'query' then
+                local filter = f.filter and remote.decode(f.filter) or {}
+                if filter.deleted ~= nil then filter.deleted = filter.deleted == 1 end
+                return reply(200, lines(backend:query(filter)))
+            elseif op == 'history' then
+                return reply(200, lines(backend:history(f.key, tonumber(f.idx))))
+            elseif op == 'getSetting' then
+                local v = backend:getSetting(f.name)
+                return reply(200, v ~= nil and remote.encode({ value = v }) or '')
+            elseif op == 'setSetting' then
+                backend:setSetting(f.name, remote.decode(f.rec).value)
+                return reply(200, '')
+            elseif op == 'getGlyph' then
+                local rec = backend:getGlyph(f.lang, f.ch)
+                return reply(200, rec and remote.encode(rec) or '')
+            elseif op == 'putGlyph' then
+                local rec = auth:stamp(who, remote.decode(f.rec))
+                local stored, cur = backend:compareAndSetGlyph(rec, tonumber(f.expected), tonumber(f.now))
+                if stored then return reply(200, remote.encode(cur)) end
+                return reply(409, cur and remote.encode(cur) or '')
+            elseif op == 'glyphs' then
+                return reply(200, lines(backend:glyphs(f.lang, tonumber(f.deleted) == 1)))
+            elseif op == 'glyphHistory' then
+                return reply(200, lines(backend:glyphHistory(f.lang, f.ch)))
+            end
+            return reply(400, 'unknown op')
+        end)
+        if ok then return res end
+        return reply(400, tostring(res))
+    end
+end
+
+local function split(body)
+    local list = {}
+    for line in (body or ''):gmatch('[^\n]+') do list[#list + 1] = remote.decode(line) end
+    return list
+end
+
+-- The tdb backend that talks to a handler through a transport.
+local client = {}
+client.__index = client
+
+function remote.client(opts)
+    return setmetatable({ transport = opts.transport, token = opts.token }, client)
+end
+
+function client:call(form)
+    local f = {}
+    for k, v in pairs(form) do f[k] = { v } end
+    local status, body = self.transport({
+        method = 'POST',
+        headers = { Authorization = { 'Bearer ' .. tostring(self.token) } },
+        form = f,
+    })
+    return status, body
+end
+
+local function check(status, body)
+    if status == 401 then error('remote database refused the token: ' .. tostring(body), 0) end
+    if status ~= 200 and status ~= 409 then error('remote database error ' .. tostring(status) .. ': ' .. tostring(body), 0) end
+end
+
+function client:get(key, idx)
+    local status, body = self:call({ op = 'get', key = key, idx = idx })
+    check(status, body)
+    return split(body)[1]
+end
+
+function client:compareAndSet(rec, expectedVersion, now)
+    local status, body = self:call({ op = 'put', rec = remote.encode(rec), expected = expectedVersion, now = now })
+    check(status, body)
+    return status == 200, split(body)[1]
+end
+
+function client:query(filter)
+    local f = {}
+    for k, v in pairs(filter or {}) do f[k] = (k == 'deleted') and (v and 1 or 0) or v end
+    local status, body = self:call({ op = 'query', filter = remote.encode(f) })
+    check(status, body)
+    return split(body)
+end
+
+function client:history(key, idx)
+    local status, body = self:call({ op = 'history', key = key, idx = idx })
+    check(status, body)
+    return split(body)
+end
+
+function client:getSetting(name)
+    local status, body = self:call({ op = 'getSetting', name = name })
+    check(status, body)
+    local r = split(body)[1]
+    return r and r.value
+end
+
+function client:setSetting(name, value)
+    local status, body = self:call({ op = 'setSetting', name = name, rec = remote.encode({ value = value }) })
+    check(status, body)
+end
+
+function client:getGlyph(lang, ch)
+    local status, body = self:call({ op = 'getGlyph', lang = lang, ch = ch })
+    check(status, body)
+    return split(body)[1]
+end
+
+function client:compareAndSetGlyph(rec, expectedVersion, now)
+    local status, body = self:call({ op = 'putGlyph', rec = remote.encode(rec), expected = expectedVersion, now = now })
+    check(status, body)
+    return status == 200, split(body)[1]
+end
+
+function client:glyphs(lang, deleted)
+    local status, body = self:call({ op = 'glyphs', lang = lang, deleted = deleted and 1 or 0 })
+    check(status, body)
+    return split(body)
+end
+
+function client:glyphHistory(lang, ch)
+    local status, body = self:call({ op = 'glyphHistory', lang = lang, ch = ch })
+    check(status, body)
+    return split(body)
+end
+
+function client:transaction(fn) return fn(self) end
+function client:close() end
+
+return remote
