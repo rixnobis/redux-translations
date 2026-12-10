@@ -6,12 +6,19 @@
 -- tokens, raw, textboxes and style. Edit texts are VP.text.toEditable.
 --
 -- The database file is VP_TDB from the environment, or vp-fr.tdb in the current
--- directory.
+-- directory, unless VP_TDB_URL names a remote one.
 
 VP.tmodel = VP.tmodel or {}
 local M = VP.tmodel
 M.path = M.path or os.getenv('VP_TDB') or 'vp-fr.tdb'
 M.author = M.author or os.getenv('VP_AUTHOR') or os.getenv('USER') or ''
+
+-- VP_TDB_URL (with VP_TDB_TOKEN) opens the shared database served by another
+-- Redux (common/remote.lua) instead of the file. Its calls wait on the network
+-- by yielding, so they only work from a coroutine (common/remote-http.lua).
+if not M.remote and os.getenv('VP_TDB_URL') then
+    M.remote = { url = os.getenv('VP_TDB_URL'), token = os.getenv('VP_TDB_TOKEN') or '' }
+end
 
 -- The <window .../> line glyphs.windowGeometry reads, for a textbox as
 -- extractTextboxes found it, with the row's overrides applied.

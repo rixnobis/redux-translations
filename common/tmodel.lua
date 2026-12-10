@@ -8,6 +8,7 @@
 -- A script is whatever object the game uses for one set of strings; this
 -- module only hands it back to the game. The game table provides:
 --   open(path)                 -> a database (tdb.open with the game's options)
+--                              (path is a { backend = 'remote', ... } target when M.remote is set)
 --   onOpen(db)                 optional, called after a database opens
 --   key(script), first(script) the database key and the first string index
 --   source(script, i)          the original tokens of string i
@@ -34,9 +35,15 @@ function T.install(M, game)
     function M.open(path)
         if M.db then M.db:close() end
         M.db, M.dbError = nil, nil
-        local ok, db = pcall(game.open, path)
+        -- M.remote ({ url, token }) opens the shared remote database instead of the file.
+        local target = path
+        if M.remote then
+            require 'remote-http'
+            target = { backend = 'remote', path = M.remote }
+        end
+        local ok, db = pcall(game.open, target)
         if ok then
-            M.db, M.openPath = db, path
+            M.db, M.openPath = db, M.remote and M.remote.url or path
             if game.onOpen then game.onOpen(db) end
         else
             M.dbError = tostring(db)
