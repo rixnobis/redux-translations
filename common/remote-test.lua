@@ -131,6 +131,46 @@ local bb = jean.backend:getGlyph('fr', 'b')
 eq('binary glyph survives the wire and the database', bb and bb.data, bin)
 eq('binary glyph length', bb and #bb.data, #bin)
 
+-- Staleness: the client's current srcHash against the stored row's. Reads flag, never rewrite.
+local sok, sstored = marie:put({ key = 'k3', idx = 1, srcHash = 'old', tokens = { { ch = 'Q' } }, status = 2 }, 0)
+eq('stale fixture written', sok, true)
+local before = jean:history('k3', 1)
+local stored3 = server:get('k3', 1).tokens
+local diff = jean.backend:get('k3', 1, 'new')
+eq('differing srcHash is stale', diff and diff.stale, true)
+eq('stale row still has stored srcHash', diff and diff.srcHash, 'old')
+eq('stale row still has stored translation', diff and diff.tokens, stored3)
+eq('stale row keeps its status', diff and diff.status, 2)
+local same = jean.backend:get('k3', 1, 'old')
+eq('equal srcHash is not stale', same and same.stale, nil)
+eq('equal srcHash returns the row', same and same.version, 1)
+local none = jean.backend:get('k3', 1)
+eq('no srcHash sent is not stale', none and none.stale, nil)
+eq('no srcHash still returns the row', none and none.version, 1)
+eq('stale read of a missing row is nil', jean.backend:get('nope', 9, 'new'), nil)
+local after = jean:get('k3', 1)
+eq('stored translation unchanged after stale read', after and after.tokens[1].ch, 'Q')
+eq('stored srcHash unchanged after stale read', after and after.srcHash, 'old')
+eq('stored version unchanged after stale read', after and after.version, 1)
+eq('stored row carries no stale field', after and after.stale, nil)
+eq('no history written by stale reads', #jean:history('k3', 1), #before)
+
+-- The same through query: only the rows whose hash differs are flagged.
+marie:put({ key = 'k3', idx = 2, srcHash = 'new', tokens = { { ch = 'R' } }, status = 2 }, 0)
+local flags = {}
+for _, r in ipairs(jean.backend:query({ script = 'k3' }, 'new')) do flags[r.idx] = r.stale end
+eq('query flags the differing row', flags[1], true)
+eq('query does not flag the matching row', flags[2], nil)
+local nflags = 0
+for _, r in ipairs(jean.backend:query({ script = 'k3' })) do if r.stale then nflags = nflags + 1 end end
+eq('query without srcHash flags nothing', nflags, 0)
+local qrow = jean.backend:query({ script = 'k3' }, 'new')[1]
+eq('query keeps the stored translation', qrow and qrow.tokens, stored3)
+eq('query leaves history alone', #jean:history('k3', 1), #before)
+local viaTdb = {}
+for r in jean:query({ script = 'k3' }) do viaTdb[#viaTdb + 1] = r end
+eq('tdb query rows are not stale', viaTdb[1] and viaTdb[1].stale, nil)
+
 os.remove(path)
 print(string.format('%d passed, %d failed', pass, fail))
 PCSX.quit(fail > 0 and 1 or 0)
