@@ -21,7 +21,8 @@
 --        on a version that never existed);
 --   an error (unreachable, refused token), the cache goes back to what it held
 --        before the write, same drops, and onFail(kind, rec, message) is called.
--- kind is 'string' or 'glyph'. idle() says whether the queue is empty and
+-- kind is 'string', 'glyph' or 'setting' (settings only fail: the old value goes
+-- back and later writes to it are dropped). idle() says whether the queue is empty and
 -- the worker finished.
 
 local C = {}
@@ -255,16 +256,36 @@ function C:compareAndSetGlyph(rec, expected, now)
 end
 
 function C:setSetting(name, value)
+    local op = { kind = 'setting', row = 'n' .. name, rec = { name = name, value = value }, prev = self.settings[name] }
     self.settings[name] = value
     self.asked['s' .. name] = true
-    self.settings['pending:' .. name] = true
-    self:enqueue { kind = 'setting', rec = { name = name, value = value }, go = function(s)
+    self.settings['pending:' .. name] = (self.settings['pending:' .. name] or 0) + 1
+    local function settleSetting(s)
+        local n = (s.settings['pending:' .. name] or 1) - 1
+        s.settings['pending:' .. name] = n > 0 and n or nil
+    end
+    op.go = function(s)
         s.client:setSetting(name, value)
-        s.settings['pending:' .. name] = nil
-    end, fail = function(s, o, message)
-        s.settings['pending:' .. name] = nil
+        settleSetting(s)
+    end
+    -- A refused write puts back what the setting held before it, and drops the
+    -- queued writes to the same setting that were built on it.
+    op.fail = function(s, o, message)
+        settleSetting(s)
+        s.settings[name] = o.prev
+        local keep = {}
+        for _, q in ipairs(s.queue) do
+            if q.row == o.row then
+                settleSetting(s)
+                s.onFail('setting', q.rec, message)
+            else
+                keep[#keep + 1] = q
+            end
+        end
+        s.queue = keep
         s.onFail('setting', o.rec, message)
-    end }
+    end
+    self:enqueue(op)
 end
 
 function C:transaction(fn) return fn(self) end
