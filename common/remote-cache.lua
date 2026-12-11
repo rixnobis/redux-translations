@@ -22,7 +22,9 @@
 --   an error (unreachable, refused token), the cache goes back to what it held
 --        before the write, same drops, and onFail(kind, rec, message) is called.
 -- kind is 'string', 'glyph' or 'setting' (settings only fail: the old value goes
--- back and later writes to it are dropped). idle() says whether the queue is empty and
+-- back and later writes to it are dropped). A refresh that fails leaves the
+-- cache as it was and sets refreshError (cleared by the next one that works).
+-- idle() says whether the queue is empty and
 -- the worker finished.
 
 local C = {}
@@ -191,7 +193,7 @@ end
 -- languages asked for. Rows with a write in flight keep their provisional state.
 function C:refresh()
     self.refreshes = self.refreshes + 1
-    self:enqueue { kind = 'read', go = function(s)
+    self:enqueue { kind = 'read', fail = function(s, _, message) s.refreshError = message end, go = function(s)
         local list = s.client:query { deleted = true }
         for _, r in ipairs(list) do
             local k = skey(r.key, r.idx)
@@ -212,6 +214,7 @@ function C:refresh()
         for k, e in pairs(s.hist) do e.stale = true end
         for k, e in pairs(s.ghist) do e.stale = true end
         s.refreshedAt = (s.refreshedAt or 0) + 1
+        s.refreshError = nil
     end }
 end
 
