@@ -97,6 +97,12 @@ function T.install(M, game)
         if M.remote and M.db and M.db.backend.refresh then M.db.backend:refresh() end
     end
 
+    -- The message of the last refresh (or open) that failed, nil when it
+    -- worked or for a local file.
+    function M.refreshError()
+        return M.remote and M.db and M.db.backend.refreshError or nil
+    end
+
     -- Called from a draw or a handler: refreshes at most every M.refreshSeconds
     -- (default 5) and not while the last refresh is still queued.
     function M.tick(now)
@@ -106,6 +112,44 @@ function T.install(M, game)
             M.refreshedAt = now
             M.refresh()
         end
+    end
+
+    local function snapshot(e)
+        return { text = e.text, status = e.status, note = e.note, override = e.override,
+            boxX = e.boxX, boxY = e.boxY, boxW = e.boxW, boxH = e.boxH }
+    end
+    local function modified(e)
+        local o = e.orig
+        if not o then return false end
+        for k, val in pairs(o) do if e[k] ~= val then return true end end
+        return false
+    end
+
+    -- After a refresh: for each open edit state whose row is now newer than
+    -- the version it was loaded from, an unmodified one is reloaded in place
+    -- (same table), one with unsaved changes keeps them and gets
+    -- e.serverChanged (their row) for the view to flag. States with a
+    -- conflict or a save in flight are left to those paths. Returns how many
+    -- were reloaded.
+    function M.syncEdits(script, edits, lookup)
+        if not (M.remote and M.db) then return 0 end
+        local key, n = game.key(script), 0
+        for i, e in pairs(edits) do
+            local row = M.db:get(key, i)
+            local w = M.watched[key .. '\0' .. i]
+            if row and row.version > e.base and not e.conflict and not e.openConflict and not (w and w.e == e) then
+                if modified(e) then
+                    e.serverChanged = row
+                else
+                    for k in pairs(e) do e[k] = nil end
+                    for k, val in pairs(M.loadEdit(script, i, lookup)) do e[k] = val end
+                    n = n + 1
+                end
+            elseif e.serverChanged and (not row or row.version <= e.base) then
+                e.serverChanged = nil
+            end
+        end
+        return n
     end
 
     -- The edit state of string i as the database holds it now.
@@ -125,6 +169,7 @@ function T.install(M, game)
         e.boxY = live and row.boxY or box.y or 0
         e.boxW = live and row.boxW or box.width or 0
         e.boxH = live and row.boxH or box.height or 0
+        e.orig = snapshot(e)
         return e
     end
 
@@ -169,7 +214,7 @@ function T.install(M, game)
     function M.save(script, i, e, tokens, expected, lookup)
         local ok, r = M.db:put(rowFromEdit(script, i, e, tokens), expected, game.saveContext(script, i, lookup))
         if ok then
-            e.base, e.sourceChanged = r.version, false
+            e.base, e.sourceChanged, e.serverChanged, e.orig = r.version, false, nil, snapshot(e)
             if M.remote then M.watched[game.key(script) .. '\0' .. i] = { e = e, expected = expected } end
             return 'saved', r
         elseif ok == false then
