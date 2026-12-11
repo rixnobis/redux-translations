@@ -253,6 +253,67 @@ local function checks()
         eq('server never saw it', server:get('k1', 9), nil)
     end)
 
+    step('refresh-open-edits', function()
+        -- A reader (jean's token) has strings 20 and 21 open before marie saves them.
+        local rj = editor('jean', 'tok-jean')
+        nonYielding(function() rj.open() end)
+        waitIdle(rj)
+        local edits = {}
+        nonYielding(function() edits[20], edits[21] = rj.loadEdit(script, 20), rj.loadEdit(script, 21) end)
+        eq('open edit starts unmodified at version 0', edits[20].base, 0)
+        local jb = edits[21]
+        jb.text = 'mien'
+        nonYielding(function()
+            for i, t in pairs({ [20] = 'Un', [21] = 'Deux' }) do
+                local e = marie.loadEdit(script, i)
+                e.text = t
+                marie.save(script, i, e, marie.parse(script, e), e.base)
+            end
+        end)
+        eq('marie queue drains', waitIdle(marie), true)
+        eq('nothing synced before jean refreshes', nonYielding(function() return rj.syncEdits(script, edits) end), 0)
+        nonYielding(function() rj.tick(3000000) end)
+        eq('jean queue drains', waitIdle(rj), true)
+        local ja = edits[20]
+        local reloaded = nonYielding(function() return rj.syncEdits(script, edits) end)
+        eq('exactly the unmodified edit state was reloaded', reloaded, 1)
+        eq('unmodified open edit shows marie text', ja.text, 'Un')
+        eq('unmodified open edit is at marie version', ja.base, 1)
+        eq('reloaded edit is the same table', edits[20], ja)
+        eq('unmodified reload sets no server marker', ja.serverChanged, nil)
+        eq('unsaved typing is kept', jb.text, 'mien')
+        eq('unsaved edit keeps its base', jb.base, 0)
+        eq('unsaved edit is flagged with the server row', jb.serverChanged and jb.serverChanged.version, 1)
+        eq('marker names the other translator', jb.serverChanged and jb.serverChanged.author, 'marie')
+        eq('second sync reloads nothing', nonYielding(function() return rj.syncEdits(script, edits) end), 0)
+        local r = nonYielding(function() return (rj.save(script, 21, jb, rj.parse(script, jb), jb.base)) end)
+        eq('saving the flagged edit on its old base is a conflict', r, 'conflict')
+        local ok = nonYielding(function() return (rj.save(script, 21, jb, rj.parse(script, jb), jb.serverChanged.version)) end)
+        eq('saving on the server version works and clears the marker', ok == 'saved' and jb.serverChanged == nil, true)
+        eq('queue drains', waitIdle(rj), true)
+    end)
+
+    step('refresh-refused', function()
+        local bad = editor('nobody', 'tok-nobody')
+        nonYielding(function() bad.open() end)
+        eq('queue drains', waitIdle(bad), true)
+        eq('open with a refused token exposes the error', tostring(bad.refreshError()):find('refused the token', 1, true) ~= nil, true)
+        eq('a working editor has no refresh error', jean.refreshError(), nil)
+        local good = editor('jean', 'tok-jean')
+        nonYielding(function() good.open() end)
+        waitIdle(good)
+        eq('good open has no error', good.refreshError(), nil)
+        good.db.backend.client.token = 'tok-nobody'
+        nonYielding(function() good.refresh() end)
+        eq('queue drains', waitIdle(good), true)
+        eq('a refresh refused later sets the error', tostring(good.refreshError()):find('refused the token', 1, true) ~= nil, true)
+        eq('cache keeps its rows', good.db:get('k1', 3) ~= nil, true)
+        good.db.backend.client.token = 'tok-jean'
+        nonYielding(function() good.refresh() end)
+        waitIdle(good)
+        eq('the error clears after a good refresh', good.refreshError(), nil)
+    end)
+
     local function glyph(ch, width, who) return { ch = ch, width = width, height = 8, data = 'd' .. width, author = who } end
 
     step('glyph-save', function()
