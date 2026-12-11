@@ -1,4 +1,4 @@
--- Editor-level half of editor-live.sh: two translators, marie and jean, each
+-- Editor-level half of remote-client-live.sh (LIVE_LUA=editor-live.lua): two translators, marie and jean, each
 -- with their own tmodel (the model behind the Translate views) set up for the
 -- remote database, against one handler served by this same Redux. The editor
 -- calls are made where nothing can yield (inside a string.gsub callback, as a
@@ -6,10 +6,13 @@
 -- queue's own coroutine (remote-cache.lua) and the checks only wait for the
 -- queues to drain.
 --
--- Runs under the test binary as a luaunit suite (see editor-live.sh), or with a
--- full build:
+-- Runs under the test binary as a luaunit suite (see remote-client-live.sh), or
+-- with a full build, from the repository root. A full build's httpRequest is
+-- answered one loop pass at a time; editor-live-fakeharness.lua stands in for
+-- that here, answering from the same web handler:
 --   EDITOR_LIVE=standalone TRANSLATIONS_COMMON=common \
---     pcsx-redux -cli -testmode -no-ui -webserver -webserver-port 18943 -dofile common/editor-live.lua
+--     pcsx-redux -cli -testmode -no-ui -webserver -webserver-port 18943 \
+--     -dofile common/editor-live-fakeharness.lua -dofile common/editor-live.lua
 -- Env: TRANSLATIONS_COMMON, REMOTE_CLIENT_PORT, EDITOR_BREAK (queue | refresh:
 -- break the cache layer, to show the checks catch it).
 
@@ -248,6 +251,119 @@ local function checks()
         eq('failed write reports the refusal', tostring(e.error):find('refused the token', 1, true) ~= nil, true)
         eq('cache goes back to no row', bad.db:get('k1', 9), nil)
         eq('server never saw it', server:get('k1', 9), nil)
+    end)
+
+    local function glyph(ch, width, who) return { ch = ch, width = width, height = 8, data = 'd' .. width, author = who } end
+
+    step('glyph-save', function()
+        local ok, row = nonYielding(function() return marie.db:putGlyph(glyph('A', 5, 'marie'), 0) end)
+        eq('glyph save from a non-yielding context answers saved', ok, true)
+        eq('glyph save is provisional version 1', row and row.version, 1)
+        eq('marie reads her glyph at once', marie.db:glyph('A') and marie.db:glyph('A').width, 5)
+        eq('the server has no glyph yet', server:getGlyph('fr', 'A'), nil)
+        eq('marie queue drains', waitIdle(marie), true)
+        local s = server:getGlyph('fr', 'A')
+        eq('server glyph arrived at version 1', s and s.version, 1)
+        eq('server glyph authored by marie', s and s.author, 'marie')
+        eq('server glyph width', s and s.width, 5)
+    end)
+
+    step('glyph-stale', function()
+        eq('jean has not seen marie glyph before a refresh', jean.db:glyph('A'), nil)
+        nonYielding(function() jean.tick(2000000) end)
+        eq('jean queue drains', waitIdle(jean), true)
+        local g = jean.db:glyph('A')
+        eq('jean sees marie glyph after the background fetch', g and g.version, 1)
+        local ok = nonYielding(function() return jean.db:putGlyph(glyph('A', 6, 'jean'), 1) end)
+        eq('jean saves over it', ok, true)
+        eq('jean queue drains', waitIdle(jean), true)
+        local s = server:getGlyph('fr', 'A')
+        eq('server glyph is jean version 2', s and s.version == 2 and s.author, 'jean')
+
+        local conflicts = #marie.conflicts
+        eq('marie cache is still at glyph version 1', marie.db:glyph('A').version, 1)
+        local ok2 = nonYielding(function() return marie.db:putGlyph(glyph('A', 7, 'marie'), 1) end)
+        eq('stale glyph write is first answered as saved', ok2, true)
+        eq('marie queue drains', waitIdle(marie), true)
+        eq('conflict recorded in M.conflicts', #marie.conflicts, conflicts + 1)
+        local c = marie.conflicts[#marie.conflicts]
+        eq('conflict is of kind glyph', c and c.kind, 'glyph')
+        eq('conflict carries jean glyph at version 2', c and c.theirs and c.theirs.version == 2 and c.theirs.author, 'jean')
+        eq('conflict carries the rejected record', c and c.rec.width, 7)
+        eq('marie cache now holds their glyph', marie.db:glyph('A').width, 6)
+        eq('server glyph untouched by the stale write', server:getGlyph('fr', 'A').width, 6)
+        eq('no failure reported', #marie.failures, 0)
+
+        local before = sent
+        local again, cur = nonYielding(function() return marie.db:putGlyph(glyph('A', 7, 'marie'), 1) end)
+        eq('second stale glyph save conflicts at once', again, false)
+        eq('and returns their row', cur and cur.version, 2)
+        eq('no request sent for it', sent, before)
+
+        local keep = nonYielding(function() return marie.db:putGlyph(glyph('A', 7, 'marie'), 2) end)
+        eq('keep mine saves on top of theirs', keep, true)
+        eq('queue drains', waitIdle(marie), true)
+        local k = server:getGlyph('fr', 'A')
+        eq('server glyph is marie version 3', k and k.version == 3 and k.width, 7)
+    end)
+
+    step('glyph-history', function()
+        eq('glyph history reads empty until fetched', nonYielding(function() return #jean.db:glyphHistory('A') end), 0)
+        eq('queue drains', waitIdle(jean), true)
+        local h = jean.db:glyphHistory('A')
+        eq('then lists the stored versions', #h, 3)
+        eq('oldest is marie first save', h[1] and h[1].author, 'marie')
+        eq('newest is the kept save', h[3] and h[3].width, 7)
+        eq('a glyph nobody wrote has no history', #jean.db:glyphHistory('Z'), 0)
+        eq('queue drains', waitIdle(jean), true)
+    end)
+
+    step('settings', function()
+        local ok = nonYielding(function() return marie.db:setLanguage('target', 'de') end)
+        eq('setLanguage answers true from a non-yielding context', ok, true)
+        eq('marie reads the new language at once', marie.db:targetLanguage(), 'de')
+        eq('the server still has the old one', server:getSetting('target_language'), 'fr')
+        eq('marie queue drains', waitIdle(marie), true)
+        eq('the server setting arrived through the queue', server:getSetting('target_language'), 'de')
+        nonYielding(function() marie.db:setLanguage('source', 'ja') end)
+        nonYielding(function() marie.db.backend:setSetting('custom', 'x1') end)
+        eq('marie queue drains again', waitIdle(marie), true)
+        eq('server source language', server:getSetting('source_language'), 'ja')
+        eq('server custom setting', server:getSetting('custom'), 'x1')
+
+        eq('jean still reads the old target before refresh', nonYielding(function() return jean.db:targetLanguage() end), 'fr')
+        nonYielding(function() jean.db.backend:getSetting('custom'); jean.db:sourceLanguage() end)
+        waitIdle(jean)
+        nonYielding(function() jean.tick(5000000) end)
+        eq('jean queue drains', waitIdle(jean), true)
+        local t, s = nonYielding(function() return jean.languages() end)
+        eq('jean reads marie target language after refresh', t, 'de')
+        eq('jean reads marie source language after refresh', s, 'ja')
+        eq('jean reads the custom setting after refresh', jean.db.backend:getSetting('custom'), 'x1')
+    end)
+
+    step('glyph-and-setting-refused', function()
+        local bad = editor('nobody', 'tok-nobody')
+        nonYielding(function() bad.open() end)
+        waitIdle(bad)
+        local ok = nonYielding(function() return bad.db:putGlyph(glyph('B', 4, 'nobody'), 0) end)
+        eq('refused glyph save is first answered as saved', ok, true)
+        eq('cache shows it meanwhile', bad.db:glyph('B') ~= nil, true)
+        eq('queue drains', waitIdle(bad), true)
+        eq('cache goes back to no glyph', bad.db:glyph('B'), nil)
+        local f = bad.failures[#bad.failures]
+        eq('failure is of kind glyph', f and f.kind, 'glyph')
+        eq('failure reports the refusal', tostring(f and f.message):find('refused the token', 1, true) ~= nil, true)
+        eq('server never saw the glyph', server:getGlyph('fr', 'B'), nil)
+
+        local lang = nonYielding(function() return bad.db:targetLanguage() end)
+        nonYielding(function() bad.db:setLanguage('target', 'it') end)
+        eq('setting shows meanwhile', bad.db:targetLanguage(), 'it')
+        eq('queue drains', waitIdle(bad), true)
+        local sf = bad.failures[#bad.failures]
+        eq('failure is of kind setting', sf and sf.kind, 'setting')
+        eq('refused setting goes back to what it held', bad.db:targetLanguage(), lang)
+        eq('server setting untouched', server:getSetting('target_language'), 'de')
     end)
 
     step('old-path-control', function()
