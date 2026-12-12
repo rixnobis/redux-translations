@@ -3,7 +3,7 @@
 
 -- Redux's require() does not search mounted archives yet, so point it at this
 -- archive's modules by hand. This goes away once it does.
-for _, m in ipairs { 'reader', 'pe', 'pe-groups', 'pe-disc', 'pe-build', 'pe-pack' } do
+for _, m in ipairs { 'reader', 'iso9660', 'pe', 'pe-groups', 'pe-disc', 'pe-build', 'pe-pack' } do
     package.preload[m] = function() return Support.extra.dofile(m .. '.lua') end
 end
 
