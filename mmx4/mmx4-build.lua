@@ -12,6 +12,7 @@
 local index = require 'mmx4-index'
 local reader = require 'reader'
 local edcecc = require 'edcecc'
+local iso9660 = require 'iso9660'
 local u8, s8, u16, u32 = reader.u8, reader.s8, reader.u16, reader.u32
 local w32 = reader.w32
 
@@ -51,42 +52,7 @@ function B.arcPatch(arc, repl)
     return splice(out, 4, w32(#out))
 end
 
--- ISO9660 directory flags and XA attribute bits, as in pe-build.
-local FLAG_HIDDEN, FLAG_DIR = 0x01, 0x02
-local XA_FORM2, XA_INTERLEAVED = 0x1000, 0x2000
-
--- ISO9660 directory records off an Iso, with the XA attribute word.
-local function readDir(iso, lba, size)
-    local data = tostring(iso:open(lba, size, 'M2_FORM1'):read(size))
-    local entries, pos = {}, 0
-    while pos < #data do
-        local len = u8(data, pos)
-        if len == 0 then
-            pos = pos - pos % SECTOR + SECTOR
-        else
-            local nameLen = u8(data, pos + 32)
-            local name = data:sub(pos + 34, pos + 33 + nameLen)
-            if name ~= '\0' and name ~= '\1' then
-                local su = pos + 33 + nameLen + ((nameLen + 1) & 1)
-                local e = {
-                    name = name:gsub(';1$', ''),
-                    lba = u32(data, pos + 2),
-                    size = u32(data, pos + 10),
-                    date = { u8(data, pos + 18), u8(data, pos + 19), u8(data, pos + 20), u8(data, pos + 21),
-                             u8(data, pos + 22), u8(data, pos + 23), s8(data, pos + 24) },
-                    flags = u8(data, pos + 25),
-                }
-                if su + 14 <= pos + len and data:sub(su + 7, su + 8) == 'XA' then
-                    e.xa = u8(data, su + 4) << 8 | u8(data, su + 5)
-                end
-                e.isDir = (e.flags & FLAG_DIR) ~= 0
-                entries[#entries + 1] = e
-            end
-            pos = pos + len
-        end
-    end
-    return entries
-end
+local FLAG_HIDDEN, XA_FORM2, XA_INTERLEAVED = iso9660.FLAG_HIDDEN, iso9660.XA_FORM2, iso9660.XA_INTERLEAVED
 
 -- Name -> file table index. ARC/STR/XA names come from the index; the three
 -- trailing entries are the config, the executable and the dummy file.
@@ -98,12 +64,6 @@ local function tableIndex(disc)
     byName['ZNULL.DAT'] = 162
     return byName
 end
-
-local PVD_FIELDS = {
-    { 'SystemIdent', 8, 32 }, { 'VolumeIdent', 40, 32 }, { 'VolSetIdent', 190, 128 },
-    { 'PublisherIdent', 318, 128 }, { 'DataPreparerIdent', 446, 128 }, { 'ApplicationIdent', 574, 128 },
-    { 'CopyrightFileIdent', 702, 37 }, { 'AbstractFileIdent', 739, 37 }, { 'BibliographicFileIdent', 776, 37 },
-}
 
 -- Build the whole disc. `repl[i]` replaces table entry i: { bytes =, raw = }.
 -- `hacks` is executable offset -> replacement bytes. Writes to `out`.
@@ -129,15 +89,9 @@ function B.build(disc, out, repl, hacks)
 
     local builder = PCSX.isoBuilder(out)
     if builder:failed() then return nil, 'cannot write the output file' end
-    builder:writeLicense(iso:open(0, 16 * 2352, 'RAW'))
-    local pvd = tostring(iso:open(16, SECTOR, 'M2_FORM1'):read(SECTOR))
-    for _, f in ipairs(PVD_FIELDS) do
-        builder['set' .. f[1]](builder, (pvd:sub(f[2] + 1, f[2] + f[3]):gsub(' +$', '')))
-    end
-
-    local rootLBA, rootSize = u32(pvd, 158), u32(pvd, 166)
+    local rootLBA, rootSize = iso9660.copyVolumeHeader(builder, iso)
     local function fill(parent, lba, dsize)
-        for _, e in ipairs(readDir(iso, lba, dsize)) do
+        for _, e in ipairs(iso9660.readDir(iso, lba, dsize)) do
             local i = byName[e.name]
             local n
             if e.isDir then
