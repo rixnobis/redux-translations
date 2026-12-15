@@ -7,9 +7,13 @@
 # directory supplies that module name (a symlink to remote-client-live.lua)
 # next to links to the Redux sources it expects (src, third_party).
 BIN=${1:-pcsx-redux-tests}
+# The run happens from a scratch directory, so a relative binary path or OUT is
+# made absolute first (a bare name is still looked up on PATH).
+case "$BIN" in */*) BIN=$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN") ;; esac
 REDUX=${REDUX_SRC:-$(cd "$(dirname "$BIN")" && pwd)}
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=${OUT:-${TMPDIR:-/tmp}/remote-client-live}
+mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd)
 rm -rf "$OUT"; mkdir -p "$OUT/work/a/b/tests/lua"
 W=$OUT/work/a/b
 ln -s "$REDUX/src" "$W/src"; ln -s "$REDUX/third_party" "$W/third_party"

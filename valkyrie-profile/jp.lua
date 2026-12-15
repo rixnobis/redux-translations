@@ -101,6 +101,7 @@ end
 -- The JP string paired with US pointer i: { text =, ptr =, window =, pages = }
 -- (pages wrapped and scrolled in the JP box, for the JP font), or nil and why.
 function J.string(extra, i)
+    if extra.simple then return nil, 'Japanese strings are paired for rooms only' end
     local r, err = J.forUS(extra)
     if not r then return nil, err end
     local j = r.map[i]

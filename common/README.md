@@ -9,6 +9,10 @@ the other games beside their own files).
 - `reader.lua` reads and writes little-endian numbers at byte offsets in
   strings, ffi buffers, `LuaBuffer` and `Slice`. `reader-test.lua` tests it.
 - `edcecc.lua` recomputes the EDC and ECC of raw Mode 2 sectors.
+- `iso9660.lua` is what a builder copying a disc file by file through
+  `PCSX.isoBuilder` needs of ISO9660: `readDir` lists a directory's records
+  with their dates, flags and XA attributes, and `copyVolumeHeader` gives the
+  builder the disc's license and volume identifiers.
 
 ## The translation editor
 

@@ -27,6 +27,8 @@ text means moving that data and fixing every pointer that crosses the script.
 - `../common/reader.lua` reads and writes little-endian numbers at byte
   offsets in strings, ffi buffers, and Redux's `LuaBuffer` and `Slice`. The
   other files read the disc through it. `../common/reader-test.lua` is its test.
+- `../common/iso9660.lua` reads the disc's directories and copies its license
+  and volume identifiers into the new image.
 - `pe.lua` is the room format: `PE.scriptInfo` finds a room's script,
   `PE.roomScript` extracts it, `PE.patchRoom` puts a new one in. It works on
   plain strings and calls nothing from Redux, so it can be tried on room dumps
