@@ -131,24 +131,67 @@ local bb = jean.backend:getGlyph('fr', 'b')
 eq('binary glyph survives the wire and the database', bb and bb.data, bin)
 eq('binary glyph length', bb and #bb.data, #bin)
 
+-- Staleness: the client's current srcHash against the stored row's. Reads flag, never rewrite.
+local sok, sstored = marie:put({ key = 'k3', idx = 1, srcHash = 'old', tokens = { { ch = 'Q' } }, status = 2 }, 0)
+eq('stale fixture written', sok, true)
+local before = jean:history('k3', 1)
+local stored3 = server:get('k3', 1).tokens
+local diff = jean.backend:get('k3', 1, 'new')
+eq('differing srcHash is stale', diff and diff.stale, true)
+eq('stale row still has stored srcHash', diff and diff.srcHash, 'old')
+eq('stale row still has stored translation', diff and diff.tokens, stored3)
+eq('stale row keeps its status', diff and diff.status, 2)
+local same = jean.backend:get('k3', 1, 'old')
+eq('equal srcHash is not stale', same and same.stale, nil)
+eq('equal srcHash returns the row', same and same.version, 1)
+local none = jean.backend:get('k3', 1)
+eq('no srcHash sent is not stale', none and none.stale, nil)
+eq('no srcHash still returns the row', none and none.version, 1)
+eq('stale read of a missing row is nil', jean.backend:get('nope', 9, 'new'), nil)
+local after = jean:get('k3', 1)
+eq('stored translation unchanged after stale read', after and after.tokens[1].ch, 'Q')
+eq('stored srcHash unchanged after stale read', after and after.srcHash, 'old')
+eq('stored version unchanged after stale read', after and after.version, 1)
+eq('stored row carries no stale field', after and after.stale, nil)
+eq('no history written by stale reads', #jean:history('k3', 1), #before)
+
+-- The same through query, each row against its own hash: only the rows whose hash differs are flagged.
+marie:put({ key = 'k3', idx = 2, srcHash = 'two', tokens = { { ch = 'R' } }, status = 2 }, 0)
+marie:put({ key = 'k3', idx = 5, srcHash = 'five', tokens = { { ch = 'S' } }, status = 2 }, 0)
+local hashes = { { key = 'k3', idx = 1, srcHash = 'new' }, { key = 'k3', idx = 2, srcHash = 'two' } }
+local flags = {}
+for _, r in ipairs(jean.backend:query({ script = 'k3' }, hashes)) do flags[r.idx] = r.stale end
+eq('query flags the differing row', flags[1], true)
+eq('query does not flag the row matching its own hash', flags[2], nil)
+eq('query does not flag a row with no hash sent', flags[5], nil)
+local nflags = 0
+for _, r in ipairs(jean.backend:query({ script = 'k3' })) do if r.stale then nflags = nflags + 1 end end
+eq('query without hashes flags nothing', nflags, 0)
+local qrow = jean.backend:query({ script = 'k3' }, hashes)[1]
+eq('query keeps the stored translation', qrow and qrow.tokens, stored3)
+eq('query leaves history alone', #jean:history('k3', 1), #before)
+local viaTdb = {}
+for r in jean:query({ script = 'k3' }) do viaTdb[#viaTdb + 1] = r end
+eq('tdb query rows are not stale', viaTdb[1] and viaTdb[1].stale, nil)
+
 -- No server-side transactions: a read-only transaction runs and returns its values,
 -- a write inside one raises before it is sent, and the depth resets after the error.
 local tr, tv = marie:transaction(function(tx) local r = tx:get('k1', 3) return r and r.version, 'second' end)
 eq('read-only transaction returns', tr, 3)
 eq('read-only transaction second value', tv, 'second')
 local tok, terr = pcall(marie.transaction, marie, function(tx)
-    tx:put({ key = 'k3', idx = 1, srcHash = 'h', tokens = { { ch = 'T' } }, status = 1 }, 0)
+    tx:put({ key = 'k4', idx = 1, srcHash = 'h', tokens = { { ch = 'T' } }, status = 1 }, 0)
 end)
 eq('write inside a transaction raises', tok, false)
 eq('with the no-transaction message', tostring(terr):find('no transactions', 1, true) ~= nil, true)
-eq('the refused write was not sent', jean:get('k3', 1), nil)
+eq('the refused write was not sent', jean:get('k4', 1), nil)
 eq('setting write inside a transaction raises', pcall(marie.transaction, marie, function(tx)
     tx.backend:setSetting('target_language', 'de') end), false)
 eq('setting unchanged', jean.backend:getSetting('target_language'), 'fr')
 eq('glyph write inside a transaction raises', pcall(marie.transaction, marie, function(tx)
     tx.backend:compareAndSetGlyph({ lang = 'fr', ch = 't', width = 8, height = 12, data = 'x' }, 0, 600) end), false)
 eq('glyph not written', jean.backend:getGlyph('fr', 't'), nil)
-local after = marie:put({ key = 'k3', idx = 1, srcHash = 'h', tokens = { { ch = 'T' } }, status = 1 }, 0)
+local after = marie:put({ key = 'k4', idx = 1, srcHash = 'h', tokens = { { ch = 'T' } }, status = 1 }, 0)
 eq('a write after the refused transaction goes through', after, true)
 
 os.remove(path)

@@ -29,6 +29,13 @@
 -- compareAndSetGlyph, glyphs, glyphHistory) use the same encoding; a setting's
 -- value travels as the one-field record { value = ... }.
 --
+-- Staleness: get takes an optional srcHash field, the hash of the source
+-- string the client holds now; query takes an optional hashes field, one
+-- encoded { key, idx, srcHash } record per line, since each string has its own
+-- source. A returned row whose stored srcHash is set and differs from the one
+-- sent for it carries stale = 1 on the wire (the client surfaces
+-- row.stale = true). Nothing is rewritten; a row with no hash sent is not flagged.
+--
 -- Statuses: 200 ok; 409 a put (string or glyph) whose expected version is stale, the body being
 -- the stored record (empty when none); 401 not authenticated; 400 a request
 -- this code cannot read.
@@ -105,10 +112,31 @@ local function reply(status, body)
     return string.format('HTTP/1.1 %d %s\r\nContent-Length: %d\r\n\r\n%s', status, text, #body, body)
 end
 
-local function lines(list)
+-- Flags rec as stale (on a copy) when the client sent a srcHash and the stored one differs.
+local function flagged(rec, srcHash)
+    if srcHash == nil or rec.srcHash == nil or rec.srcHash == srcHash then return rec end
+    local c = {}
+    for k, v in pairs(rec) do c[k] = v end
+    c.stale = 1
+    return c
+end
+
+-- hashOf(rec) is the srcHash the client sent for that row, or nil.
+local function lines(list, hashOf)
     local out = {}
-    for i, rec in ipairs(list) do out[i] = remote.encode(rec) end
+    for i, rec in ipairs(list) do out[i] = remote.encode(hashOf and flagged(rec, hashOf(rec)) or rec) end
     return table.concat(out, '\n')
+end
+
+-- The query's hashes field as a lookup by (key, idx).
+local function hashLookup(field)
+    if not field then return nil end
+    local by = {}
+    for line in field:gmatch('[^\n]+') do
+        local h = remote.decode(line)
+        by[tostring(h.key) .. '\0' .. tostring(h.idx)] = h.srcHash
+    end
+    return function(rec) return by[tostring(rec.key) .. '\0' .. tostring(rec.idx)] end
 end
 
 -- The Lua handler for Redux's web server.
@@ -121,7 +149,7 @@ function remote.handler(backend, auth)
             local op = f.op
             if op == 'get' then
                 local rec = backend:get(f.key, tonumber(f.idx))
-                return reply(200, rec and remote.encode(rec) or '')
+                return reply(200, rec and remote.encode(flagged(rec, f.srcHash)) or '')
             elseif op == 'put' then
                 local rec = remote.decode(f.rec)
                 rec = auth:stamp(who, rec)
@@ -131,7 +159,7 @@ function remote.handler(backend, auth)
             elseif op == 'query' then
                 local filter = f.filter and remote.decode(f.filter) or {}
                 if filter.deleted ~= nil then filter.deleted = filter.deleted == 1 end
-                return reply(200, lines(backend:query(filter)))
+                return reply(200, lines(backend:query(filter), hashLookup(f.hashes)))
             elseif op == 'history' then
                 return reply(200, lines(backend:history(f.key, tonumber(f.idx))))
             elseif op == 'getSetting' then
@@ -162,7 +190,11 @@ end
 
 local function split(body)
     local list = {}
-    for line in (body or ''):gmatch('[^\n]+') do list[#list + 1] = remote.decode(line) end
+    for line in (body or ''):gmatch('[^\n]+') do
+        local rec = remote.decode(line)
+        if rec.stale ~= nil then rec.stale = rec.stale == 1 end
+        list[#list + 1] = rec
+    end
     return list
 end
 
@@ -196,8 +228,10 @@ local function check(status, body)
     if status ~= 200 and status ~= 409 then error('remote database error ' .. tostring(status) .. ': ' .. tostring(body), 0) end
 end
 
-function client:get(key, idx)
-    local status, body = self:call({ op = 'get', key = key, idx = idx })
+-- srcHash (optional): the hash of the source string the caller holds now; the
+-- returned row has stale = true when the stored one differs.
+function client:get(key, idx, srcHash)
+    local status, body = self:call({ op = 'get', key = key, idx = idx, srcHash = srcHash })
     check(status, body)
     return split(body)[1]
 end
@@ -209,10 +243,19 @@ function client:compareAndSet(rec, expectedVersion, now)
     return status == 200, split(body)[1]
 end
 
-function client:query(filter)
+-- hashes (optional): a list of { key, idx, srcHash }, the source hashes the
+-- caller holds now; each returned row with an entry here has stale = true when
+-- its stored srcHash differs.
+function client:query(filter, hashes)
     local f = {}
     for k, v in pairs(filter or {}) do f[k] = (k == 'deleted') and (v and 1 or 0) or v end
-    local status, body = self:call({ op = 'query', filter = remote.encode(f) })
+    local h
+    if hashes then
+        local out = {}
+        for i, e in ipairs(hashes) do out[i] = remote.encode({ key = e.key, idx = e.idx, srcHash = e.srcHash }) end
+        h = table.concat(out, '\n')
+    end
+    local status, body = self:call({ op = 'query', filter = remote.encode(f), hashes = h })
     check(status, body)
     return split(body)
 end
