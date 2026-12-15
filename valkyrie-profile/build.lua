@@ -156,8 +156,10 @@ end
 -- (0x003008xx) pair up in order, either first; each is a single SLZ chunk.
 -- Same contract as build.room.
 function build.agx(file, db)
+    if #file < 8 then error('agx archive shorter than its header') end
     local n = u32(file, 0)
     local entries, offset = {}, 8 + 8 * n
+    if offset > #file then error('agx entry table (' .. n .. ' entries) runs past the file') end
     for i = 1, n do
         local tag, size = u32(file, 8 * i), u32(file, 8 * i + 4)
         entries[i] = { tag = tag, data = file:sub(offset + 1, offset + size) }
@@ -306,10 +308,9 @@ function build.disc(iso, db, out, report, options)
             or (info.ftype == 'arcgfx' and info.ext == 'agx' and 'agx'))
         if entry and kind then
             local file = tostring(iso:open(entry.lba, entry.size * SECTOR, 'M2_FORM1'):read(entry.size * SECTOR))
-            local bytes, problems
-            if kind == 'arm' then bytes, problems = build.room(file, db)
-            elseif kind == 'sarc' then bytes, problems = build.sarc(file, db)
-            else bytes, problems = build.agx(file, db) end
+            local rebuild = (kind == 'arm' and build.room) or (kind == 'sarc' and build.sarc) or build.agx
+            local okR, bytes, problems = pcall(rebuild, file, db)
+            if not okR then return nil, string.format('%s %d: %s', kind == 'arm' and 'room' or kind, i, tostring(bytes)) end
             if bytes then
                 local n = sectors(#bytes)
                 index = setEntry(index, i, next, n)
@@ -398,8 +399,9 @@ end
 function build.write(iso, db, path, report, options)
     local out = Support.File.open(path, 'TRUNCATE')
     if out:failed() then return nil, 'cannot write ' .. path end
-    local ok, n = build.disc(iso, db, out, report, options)
+    local okD, ok, n = pcall(build.disc, iso, db, out, report, options)
     out:close()
+    if not okD then ok, n = nil, ok end
     if not ok then return nil, 'build failed: ' .. tostring(n) end
     local name = path:match('[^/\\]+$')
     local cuePath = path:gsub('%.[^./\\]*$', '') .. '.cue'

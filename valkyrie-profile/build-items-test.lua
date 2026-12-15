@@ -56,14 +56,18 @@ check(ok == true and n == 0 and #lines == 0, 'identity build rebuilt nothing')
 local origEntries = {}
 for k, e in pairs(VP.globals.index.entries) do origEntries[k] = { lba = e.lba, size = e.size } end
 
+local hasTranslate
 local function find()
     local found
     local function walk(node, depth)
         if found or depth > 4 then return end
         for _, c in ipairs(VP.vfs.expand(node)) do
+            local script, translate
             for _, v in ipairs(c.viewers) do
-                if v.name == 'Script' and v.script and c.name:match('^0002') and node.name == '1806.agx' then found = v end
+                if v.name == 'Script' and v.script then script = v end
+                if v.name == 'Translate' then translate = v end
             end
+            if script and c.name:match('^0002') and node.name == '1806.agx' then found, hasTranslate = script, translate ~= nil end
             if found then return end
             if c.isDir or c.name == '1806.agx' then walk(c, depth + 1) end
         end
@@ -72,6 +76,7 @@ local function find()
     return found
 end
 local v = assert(find(), 'no translatable Script viewer in index ' .. INDEX)
+check(hasTranslate, 'the script has a Translate tab')
 VP.vfs.ptrs(v)
 local extra = v.extra
 check(extra.simple and extra.first == 1, 'the script is a simple one whose first string is 1 (' .. tostring(extra.first) .. ')')
