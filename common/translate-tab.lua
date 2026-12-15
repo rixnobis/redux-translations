@@ -114,6 +114,8 @@ function tab.drawDatabase(M, v)
     local _, author = imgui.extra.InputText('##tdbauthor', M.author)
     M.author = author
     if M.dbError then colored(RED, M.dbError) end
+    local refreshError = M.refreshError()
+    if refreshError then colored(RED, 'Refresh failed: ' .. refreshError) end
     if not M.db and not M.dbError then M.open(M.path) end
     M.tick()
     return M.db ~= nil
@@ -147,6 +149,7 @@ function tab.draw(M, v, script, count, view)
         imgui.TextUnformatted(v.message)
     end
 
+    M.syncEdits(script, v.edits, v.lookup)
     local i = v.cur
     local e = editState(M, v, script, i)
     imgui.Separator()
@@ -161,6 +164,10 @@ function tab.draw(M, v, script, count, view)
     end
     local tokens, perr, ppos = M.parse(script, e)
     if not tokens then colored(RED, string.format('At byte %d: %s', ppos, perr)) end
+    if e.serverChanged then
+        colored(RED, string.format('Changed on the server: %s saved version %d. Your unsaved text is kept; saving will ask which to keep.',
+            e.serverChanged.author or 'Someone', e.serverChanged.version))
+    end
     if e.sourceChanged then colored(RED, 'The original text changed since this translation was saved.') end
 
     local cb, ov = imgui.Checkbox('Override box', e.override)
