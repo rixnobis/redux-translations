@@ -155,16 +155,19 @@ eq('stored version unchanged after stale read', after and after.version, 1)
 eq('stored row carries no stale field', after and after.stale, nil)
 eq('no history written by stale reads', #jean:history('k3', 1), #before)
 
--- The same through query: only the rows whose hash differs are flagged.
-marie:put({ key = 'k3', idx = 2, srcHash = 'new', tokens = { { ch = 'R' } }, status = 2 }, 0)
+-- The same through query, each row against its own hash: only the rows whose hash differs are flagged.
+marie:put({ key = 'k3', idx = 2, srcHash = 'two', tokens = { { ch = 'R' } }, status = 2 }, 0)
+marie:put({ key = 'k3', idx = 5, srcHash = 'five', tokens = { { ch = 'S' } }, status = 2 }, 0)
+local hashes = { { key = 'k3', idx = 1, srcHash = 'new' }, { key = 'k3', idx = 2, srcHash = 'two' } }
 local flags = {}
-for _, r in ipairs(jean.backend:query({ script = 'k3' }, 'new')) do flags[r.idx] = r.stale end
+for _, r in ipairs(jean.backend:query({ script = 'k3' }, hashes)) do flags[r.idx] = r.stale end
 eq('query flags the differing row', flags[1], true)
-eq('query does not flag the matching row', flags[2], nil)
+eq('query does not flag the row matching its own hash', flags[2], nil)
+eq('query does not flag a row with no hash sent', flags[5], nil)
 local nflags = 0
 for _, r in ipairs(jean.backend:query({ script = 'k3' })) do if r.stale then nflags = nflags + 1 end end
-eq('query without srcHash flags nothing', nflags, 0)
-local qrow = jean.backend:query({ script = 'k3' }, 'new')[1]
+eq('query without hashes flags nothing', nflags, 0)
+local qrow = jean.backend:query({ script = 'k3' }, hashes)[1]
 eq('query keeps the stored translation', qrow and qrow.tokens, stored3)
 eq('query leaves history alone', #jean:history('k3', 1), #before)
 local viaTdb = {}
