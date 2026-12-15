@@ -172,7 +172,7 @@ function C:fetchSetting(name)
     self:enqueue { kind = 'read', go = function(s)
         local v = s.client:getSetting(name)
         if v ~= nil and not s.settings['pending:' .. name] then s.settings[name] = v end
-    end }
+    end, fail = function(s) s.asked['s' .. name] = nil end }
 end
 
 function C:fetchGlyphs(lang)
@@ -183,7 +183,7 @@ function C:fetchGlyphs(lang)
             local k = gkey(lang, r.ch)
             if not s.pending['g' .. k] then s.glyphRows[k] = r end
         end
-    end }
+    end, fail = function(s) s.asked['gl' .. lang] = nil end }
 end
 
 -- Fetches every string row (deleted ones too), the settings and the glyph

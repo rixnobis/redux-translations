@@ -1,4 +1,4 @@
--- Editor-level half of editor-live.sh: two translators, marie and jean, each
+-- Editor-level half of remote-client-live.sh (LIVE_LUA=editor-live.lua): two translators, marie and jean, each
 -- with their own tmodel (the model behind the Translate views) set up for the
 -- remote database, against one handler served by this same Redux. The editor
 -- calls are made where nothing can yield (inside a string.gsub callback, as a
@@ -6,8 +6,9 @@
 -- queue's own coroutine (remote-cache.lua) and the checks only wait for the
 -- queues to drain.
 --
--- Runs under the test binary as a luaunit suite (see editor-live.sh), or with a
--- full build:
+-- Runs under the test binary as a luaunit suite:
+--   LIVE_LUA=editor-live.lua common/remote-client-live.sh <pcsx-redux-tests>
+-- or standalone with a full build:
 --   EDITOR_LIVE=standalone TRANSLATIONS_COMMON=common \
 --     pcsx-redux -cli -testmode -no-ui -webserver -webserver-port 18943 -dofile common/editor-live.lua
 -- Env: TRANSLATIONS_COMMON, REMOTE_CLIENT_PORT, EDITOR_BREAK (queue | refresh:
