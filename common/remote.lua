@@ -5,8 +5,10 @@
 --   local remote = require 'remote'
 --   -- server, on the machine that holds the database:
 --   PCSX.WebServer.Handlers['tdb'] = remote.handler(backend, auth)
---   -- client, anywhere; tdb.open { backend = 'remote', ... } goes through this:
+--   -- client, anywhere:
 --   local b = remote.client { transport = fn, token = '...' }
+--   -- tdb.open { backend = 'remote', ... } needs the backend registered first:
+--   tdb.backends.remote = { open = function(opts) return remote.client(opts) end }
 --   b:get(key, idx); b:compareAndSet(rec, expectedVersion, now); b:query(filter); b:history(key, idx)
 --
 -- backend is a tdb backend (common/tdb.lua: get, compareAndSet, query, history).
@@ -183,6 +185,12 @@ function client:call(form)
     return status, body
 end
 
+local function writable(self)
+    if (self.txDepth or 0) > 0 then
+        error('remote database has no transactions: a write inside db:transaction is refused', 0)
+    end
+end
+
 local function check(status, body)
     if status == 401 then error('remote database refused the token: ' .. tostring(body), 0) end
     if status ~= 200 and status ~= 409 then error('remote database error ' .. tostring(status) .. ': ' .. tostring(body), 0) end
@@ -195,6 +203,7 @@ function client:get(key, idx)
 end
 
 function client:compareAndSet(rec, expectedVersion, now)
+    writable(self)
     local status, body = self:call({ op = 'put', rec = remote.encode(rec), expected = expectedVersion, now = now })
     check(status, body)
     return status == 200, split(body)[1]
@@ -222,6 +231,7 @@ function client:getSetting(name)
 end
 
 function client:setSetting(name, value)
+    writable(self)
     local status, body = self:call({ op = 'setSetting', name = name, rec = remote.encode({ value = value }) })
     check(status, body)
 end
@@ -233,6 +243,7 @@ function client:getGlyph(lang, ch)
 end
 
 function client:compareAndSetGlyph(rec, expectedVersion, now)
+    writable(self)
     local status, body = self:call({ op = 'putGlyph', rec = remote.encode(rec), expected = expectedVersion, now = now })
     check(status, body)
     return status == 200, split(body)[1]
@@ -250,7 +261,18 @@ function client:glyphHistory(lang, ch)
     return split(body)
 end
 
-function client:transaction(fn) return fn(self) end
+-- There is no server-side transaction: each write is its own request and is
+-- committed when it answers, so a callback that raised after a write could not
+-- be rolled back. A transaction on this backend is read-only: fn runs, and a
+-- write inside it raises before anything is sent.
+local function pack(...) return { n = select('#', ...), ... } end
+function client:transaction(fn)
+    self.txDepth = (self.txDepth or 0) + 1
+    local res = pack(pcall(fn, self))
+    self.txDepth = self.txDepth - 1
+    if not res[1] then error(res[2], 0) end
+    return unpack(res, 2, res.n)
+end
 function client:close() end
 
 return remote
