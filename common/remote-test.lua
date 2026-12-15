@@ -171,6 +171,26 @@ local viaTdb = {}
 for r in jean:query({ script = 'k3' }) do viaTdb[#viaTdb + 1] = r end
 eq('tdb query rows are not stale', viaTdb[1] and viaTdb[1].stale, nil)
 
+-- No server-side transactions: a read-only transaction runs and returns its values,
+-- a write inside one raises before it is sent, and the depth resets after the error.
+local tr, tv = marie:transaction(function(tx) local r = tx:get('k1', 3) return r and r.version, 'second' end)
+eq('read-only transaction returns', tr, 3)
+eq('read-only transaction second value', tv, 'second')
+local tok, terr = pcall(marie.transaction, marie, function(tx)
+    tx:put({ key = 'k4', idx = 1, srcHash = 'h', tokens = { { ch = 'T' } }, status = 1 }, 0)
+end)
+eq('write inside a transaction raises', tok, false)
+eq('with the no-transaction message', tostring(terr):find('no transactions', 1, true) ~= nil, true)
+eq('the refused write was not sent', jean:get('k4', 1), nil)
+eq('setting write inside a transaction raises', pcall(marie.transaction, marie, function(tx)
+    tx.backend:setSetting('target_language', 'de') end), false)
+eq('setting unchanged', jean.backend:getSetting('target_language'), 'fr')
+eq('glyph write inside a transaction raises', pcall(marie.transaction, marie, function(tx)
+    tx.backend:compareAndSetGlyph({ lang = 'fr', ch = 't', width = 8, height = 12, data = 'x' }, 0, 600) end), false)
+eq('glyph not written', jean.backend:getGlyph('fr', 't'), nil)
+local after = marie:put({ key = 'k4', idx = 1, srcHash = 'h', tokens = { { ch = 'T' } }, status = 1 }, 0)
+eq('a write after the refused transaction goes through', after, true)
+
 os.remove(path)
 print(string.format('%d passed, %d failed', pass, fail))
 PCSX.quit(fail > 0 and 1 or 0)

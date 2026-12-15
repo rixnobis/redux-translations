@@ -102,7 +102,7 @@ function build.room(file, db)
             for i, c in ipairs(VP.slz.chunks(build.bufferOf(m.data))) do chunks[i] = VP.slz.decode(c) end
             local saved = VP.preview.db
             VP.preview.db = db
-            local entry = VP.preview.patched(chunks[1], chunks[2])
+            local entry = VP.preview.patched(chunks[1], chunks[2], 'room')
             VP.preview.db = saved
             if entry.error then error('script ' .. entry.key .. ': ' .. entry.error) end
             if entry.script then
@@ -114,6 +114,94 @@ function build.room(file, db)
     end
     if not changed then return nil, problems end
     return packArchive(members), problems
+end
+
+-- A .sarc (menu and system text): the script is the tag 4 member and its
+-- font either the member's second chunk or the tag 7 member right behind it.
+-- Same contract as build.room.
+function build.sarc(file, db)
+    local members = build.parseArchive(file)
+    local changed, problems = false, {}
+    for k, m in ipairs(members) do
+        if m.tag == 4 then
+            local chunks = {}
+            for i, c in ipairs(VP.slz.chunks(build.bufferOf(m.data))) do chunks[i] = VP.slz.decode(c) end
+            local fontMember, font = nil, chunks[2]
+            if not font and members[k + 1] and members[k + 1].tag == 7 then
+                fontMember = members[k + 1]
+                local fc = VP.slz.chunks(build.bufferOf(fontMember.data))
+                if #fc == 1 then font = VP.slz.decode(fc[1]) end
+            end
+            if font then
+                local saved = VP.preview.db
+                VP.preview.db = db
+                local entry = VP.preview.patched(chunks[1], font, 'simple')
+                VP.preview.db = saved
+                if entry.error then error('script ' .. entry.key .. ': ' .. entry.error) end
+                if entry.script then
+                    m.data = build.reslz(m.data, { entry.script, not fontMember and entry.font or nil })
+                    if fontMember and entry.font then fontMember.data = build.reslz(fontMember.data, { entry.font }) end
+                    changed = true
+                    for _, p in ipairs(entry.problems or {}) do problems[#problems + 1] = p end
+                end
+            end
+        end
+    end
+    if not changed then return nil, problems end
+    return packArchive(members), problems
+end
+
+-- A .agx graphics archive: u32 count, u32 archive tag, (u32 tag, u32 size)
+-- per entry, then the entries. Scripts (tag 0x003009xx) and fonts
+-- (0x003008xx) pair up in order, either first; each is a single SLZ chunk.
+-- Same contract as build.room.
+function build.agx(file, db)
+    if #file < 8 then error('agx archive shorter than its header') end
+    local n = u32(file, 0)
+    local entries, offset = {}, 8 + 8 * n
+    if offset > #file then error('agx entry table (' .. n .. ' entries) runs past the file') end
+    for i = 1, n do
+        local tag, size = u32(file, 8 * i), u32(file, 8 * i + 4)
+        entries[i] = { tag = tag, data = file:sub(offset + 1, offset + size) }
+        if #entries[i].data ~= size then error('agx entry ' .. i .. ' runs past the file') end
+        offset = offset + size
+    end
+    local changed, problems = false, {}
+    local script, font
+    for i, e in ipairs(entries) do
+        local hi = bit.band(e.tag, 0xffffff00)
+        if hi == 0x00300900 then script = i elseif hi == 0x00300800 then font = i end
+        if script and font then
+            local function plain(entry)
+                local chunks = VP.slz.chunks(build.bufferOf(entry.data))
+                if #chunks ~= 1 then error('agx script or font with ' .. #chunks .. ' chunks') end
+                return VP.slz.decode(chunks[1])
+            end
+            -- An entry that is not one SLZ chunk is left as it is: the editor reads
+            -- it too, but no translation is rebuilt into it.
+            local okS, sc = pcall(plain, entries[script])
+            local okF, fc = pcall(plain, entries[font])
+            local saved = VP.preview.db
+            VP.preview.db = db
+            local entry = okS and okF and VP.preview.patched(sc, fc, 'simple') or {}
+            VP.preview.db = saved
+            if entry.error then error('script ' .. entry.key .. ': ' .. entry.error) end
+            if entry.script then
+                entries[script].data = build.reslz(entries[script].data, { entry.script })
+                if entry.font then entries[font].data = build.reslz(entries[font].data, { entry.font }) end
+                changed = true
+                for _, p in ipairs(entry.problems or {}) do problems[#problems + 1] = p end
+            end
+            script, font = nil, nil
+        end
+    end
+    if not changed then return nil, problems end
+    local head, body = { w32(n), file:sub(5, 8) }, {}
+    for i, e in ipairs(entries) do
+        head[#head + 1] = w32(e.tag) .. w32(#e.data)
+        body[i] = e.data
+    end
+    return table.concat(head) .. table.concat(body), problems
 end
 
 -- An IPS patch applied to data: 'PATCH', records (3-byte offset, 2-byte size
@@ -216,14 +304,18 @@ function build.disc(iso, db, out, report, options)
     for i = 1, VP.constants.indexCount - 1 do
         local entry = VP.globals.index.entries[i]
         local info = VP.globals.filemap[i]
-        if entry and info and info.ftype == 'arcroom' and info.ext == 'arm' then
+        local kind = info and ((info.ftype == 'arcroom' and (info.ext == 'arm' or info.ext == 'sarc') and info.ext)
+            or (info.ftype == 'arcgfx' and info.ext == 'agx' and 'agx'))
+        if entry and kind then
             local file = tostring(iso:open(entry.lba, entry.size * SECTOR, 'M2_FORM1'):read(entry.size * SECTOR))
-            local bytes, problems = build.room(file, db)
+            local rebuild = (kind == 'arm' and build.room) or (kind == 'sarc' and build.sarc) or build.agx
+            local okR, bytes, problems = pcall(rebuild, file, db)
+            if not okR then return nil, string.format('%s %d: %s', kind == 'arm' and 'room' or kind, i, tostring(bytes)) end
             if bytes then
                 local n = sectors(#bytes)
                 index = setEntry(index, i, next, n)
-                appended[#appended + 1] = { lba = next, data = bytes }
-                report(string.format('room %d: %d -> %d sectors at LBA %d, %d fit problem(s)', i, entry.size, n, next, #problems))
+                appended[#appended + 1] = { lba = next, data = bytes, name = kind ~= 'arm' and string.format('%s%04d', kind == 'sarc' and 'SARC' or 'AGX', i) or nil }
+                report(string.format('%s %d: %d -> %d sectors at LBA %d, %d fit problem(s)', kind == 'arm' and 'room' or kind, i, entry.size, n, next, #problems))
                 next = next + n
             end
         end
@@ -307,8 +399,9 @@ end
 function build.write(iso, db, path, report, options)
     local out = Support.File.open(path, 'TRUNCATE')
     if out:failed() then return nil, 'cannot write ' .. path end
-    local ok, n = build.disc(iso, db, out, report, options)
+    local okD, ok, n = pcall(build.disc, iso, db, out, report, options)
     out:close()
+    if not okD then ok, n = nil, ok end
     if not ok then return nil, 'build failed: ' .. tostring(n) end
     local name = path:match('[^/\\]+$')
     local cuePath = path:gsub('%.[^./\\]*$', '') .. '.cue'
