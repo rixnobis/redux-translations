@@ -214,7 +214,14 @@ function C:refresh()
     end }
 end
 
+local function writable(self)
+    if (self.txDepth or 0) > 0 then
+        error('remote database has no transactions: a write inside db:transaction is refused', 0)
+    end
+end
+
 local function write(self, kind, rec, expected, now, cur, curKey, call)
+    writable(self)
     local curV = cur and cur.version or 0
     if curV ~= expected then return false, cur end
     local stored = copy(rec)
@@ -255,6 +262,7 @@ function C:compareAndSetGlyph(rec, expected, now)
 end
 
 function C:setSetting(name, value)
+    writable(self)
     self.settings[name] = value
     self.asked['s' .. name] = true
     self.settings['pending:' .. name] = true
@@ -267,7 +275,17 @@ function C:setSetting(name, value)
     end }
 end
 
-function C:transaction(fn) return fn(self) end
+-- Read-only, as on the client (remote.lua): a queued write cannot be taken
+-- back if fn raises after it, so a write inside fn raises before it is cached
+-- or queued.
+local function pack(...) return { n = select('#', ...), ... } end
+function C:transaction(fn)
+    self.txDepth = (self.txDepth or 0) + 1
+    local res = pack(pcall(fn, self))
+    self.txDepth = self.txDepth - 1
+    if not res[1] then error(res[2], 0) end
+    return unpack(res, 2, res.n)
+end
 function C:close() self.closed = true end
 
 return C
