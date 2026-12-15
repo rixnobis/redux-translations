@@ -115,6 +115,7 @@ function tab.drawDatabase(M, v)
     M.author = author
     if M.dbError then colored(RED, M.dbError) end
     if not M.db and not M.dbError then M.open(M.path) end
+    M.tick()
     return M.db ~= nil
 end
 

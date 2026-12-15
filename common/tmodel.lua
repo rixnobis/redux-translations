@@ -39,16 +39,73 @@ function T.install(M, game)
         local target = path
         if M.remote then
             require 'remote-http'
-            target = { backend = 'remote', path = M.remote }
+            target = { backend = 'remote-cache', path = M.remoteOptions() }
         end
         local ok, db = pcall(game.open, target)
         if ok then
             M.db, M.openPath = db, M.remote and M.remote.url or path
             if game.onOpen then game.onOpen(db) end
+            if M.remote then M.refresh() end
         else
             M.dbError = tostring(db)
         end
         return M.db
+    end
+
+    -- The remote database is used through a local cache and a write queue
+    -- (common/remote-cache.lua), because the editor cannot yield to wait for
+    -- the network. A save is answered as saved at once; if the server later
+    -- refuses it as stale, the edit state that made it gets e.conflict (their
+    -- row) and e.openConflict, the same fields M.save's 'conflict' result
+    -- feeds the conflict dialog, and e.base goes back to the version the edit
+    -- started from. A failed write (unreachable, token refused) puts the old
+    -- row back and sets e.message and e.error. M.conflicts lists the stale
+    -- saves for views that cannot reach the edit state; M.failures the failed ones.
+    M.watched, M.conflicts, M.failures = {}, {}, {}
+
+    function M.remoteOptions()
+        local o = {}
+        for k, v in pairs(M.remote) do o[k] = v end
+        o.onConflict = function(kind, rec, theirs)
+            if kind ~= 'string' then
+                M.conflicts[#M.conflicts + 1] = { kind = kind, rec = rec, theirs = theirs }
+                return
+            end
+            local w = M.watched[rec.key .. '\0' .. rec.idx]
+            local row = M.db and M.db:get(rec.key, rec.idx)
+            M.conflicts[#M.conflicts + 1] = { kind = kind, rec = rec, theirs = row or theirs }
+            if w then
+                w.e.conflict, w.e.openConflict, w.e.base = row, true, w.expected
+                w.e.message = nil
+                M.watched[rec.key .. '\0' .. rec.idx] = nil
+            end
+        end
+        o.onFail = function(kind, rec, message)
+            M.failures[#M.failures + 1] = { kind = kind, rec = rec, message = message }
+            local w = kind == 'string' and M.watched[rec.key .. '\0' .. rec.idx]
+            if w then
+                w.e.base, w.e.error, w.e.message, w.e.messageColor = w.expected, message, message, 0xff5050ff
+                M.watched[rec.key .. '\0' .. rec.idx] = nil
+            end
+        end
+        return o
+    end
+
+    -- Fetches the remote rows again (other translators' saves arrive). Does
+    -- nothing for a local file.
+    function M.refresh()
+        if M.remote and M.db and M.db.backend.refresh then M.db.backend:refresh() end
+    end
+
+    -- Called from a draw or a handler: refreshes at most every M.refreshSeconds
+    -- (default 5) and not while the last refresh is still queued.
+    function M.tick(now)
+        if not (M.remote and M.db and M.db.backend.refresh) then return end
+        now = now or os.time()
+        if M.db.backend:idle() and now - (M.refreshedAt or 0) >= (M.refreshSeconds or 5) then
+            M.refreshedAt = now
+            M.refresh()
+        end
     end
 
     -- The edit state of string i as the database holds it now.
@@ -113,6 +170,7 @@ function T.install(M, game)
         local ok, r = M.db:put(rowFromEdit(script, i, e, tokens), expected, game.saveContext(script, i, lookup))
         if ok then
             e.base, e.sourceChanged = r.version, false
+            if M.remote then M.watched[game.key(script) .. '\0' .. i] = { e = e, expected = expected } end
             return 'saved', r
         elseif ok == false then
             return 'conflict', r
