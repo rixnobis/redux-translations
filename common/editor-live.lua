@@ -362,6 +362,16 @@ local function checks()
         eq('jean reads marie target language after refresh', t, 'de')
         eq('jean reads marie source language after refresh', s, 'ja')
         eq('jean reads the custom setting after refresh', jean.db.backend:getSetting('custom'), 'x1')
+
+        -- A setting may have any name: one spelled like the old pending marker
+        -- must not get in the way of the language write it would have shadowed.
+        nonYielding(function() marie.db.backend:setSetting('pending:source_language', 'x1') end)
+        eq('marie queue drains after the marker-named setting', waitIdle(marie), true)
+        local okLang = pcall(function() nonYielding(function() marie.db:setLanguage('source', 'en') end) end)
+        eq('setLanguage after a marker-named setting does not raise', okLang, true)
+        eq('marie queue drains once more', waitIdle(marie), true)
+        eq('server source language took the write', server:getSetting('source_language'), 'en')
+        eq('server kept the marker-named setting', server:getSetting('pending:source_language'), 'x1')
     end)
 
     step('glyph-and-setting-refused', function()
@@ -386,6 +396,33 @@ local function checks()
         eq('failure is of kind setting', sf and sf.kind, 'setting')
         eq('refused setting goes back to what it held', bad.db:targetLanguage(), lang)
         eq('server setting untouched', server:getSetting('target_language'), 'de')
+
+        -- A failure callback that queues a retry while the dropped same-setting
+        -- writes are being settled: the retry stays queued, is sent, and its
+        -- refusal puts the setting back.
+        local cache = bad.db.backend
+        local base, retried, sent = cache.onFail, false, 0
+        local client = cache.client
+        local realSet = client.setSetting
+        client.setSetting = function(c, ...) sent = sent + 1; return realSet(c, ...) end
+        cache.onFail = function(kind, rec, message)
+            base(kind, rec, message)
+            if kind == 'setting' and rec.value == 'es' and not retried then
+                retried = true
+                cache:setSetting('target_language', 'pt')
+            end
+        end
+        local before = #bad.failures
+        nonYielding(function()
+            cache:setSetting('target_language', 'it')
+            cache:setSetting('target_language', 'es')
+        end)
+        eq('queue drains after the retry', waitIdle(bad), true)
+        eq('the callback queued its retry', retried, true)
+        eq('the retry was sent, not dropped', sent, 2)
+        eq('three failures reported (it, es dropped, pt)', #bad.failures - before, 3)
+        eq('setting back to what it held after the retry', bad.db:targetLanguage(), lang)
+        cache.onFail, client.setSetting = base, realSet
     end)
 
     step('old-path-control', function()
