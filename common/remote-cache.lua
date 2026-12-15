@@ -21,7 +21,8 @@
 --        on a version that never existed);
 --   an error (unreachable, refused token), the cache goes back to what it held
 --        before the write, same drops, and onFail(kind, rec, message) is called.
--- kind is 'string' or 'glyph'. idle() says whether the queue is empty and
+-- kind is 'string', 'glyph' or 'setting' (settings only fail: the old value goes
+-- back and later writes to it are dropped). idle() says whether the queue is empty and
 -- the worker finished.
 
 local C = {}
@@ -72,17 +73,22 @@ local function settle(self, op)
 end
 
 -- Drops queued writes to the same row as op, undoing their provisional state.
+-- The queue is replaced before any callback runs, so a write a callback
+-- queues (a retry) stays queued.
 local function dropSame(self, op, kind, message, theirs)
-    local keep = {}
+    local keep, dropped = {}, {}
     for _, o in ipairs(self.queue) do
         if o.row == op.row and o.kind == kind then
             settle(self, o)
-            if message then self.onFail(kind, o.rec, message) else self.onConflict(kind, o.rec, theirs) end
+            dropped[#dropped + 1] = o
         else
             keep[#keep + 1] = o
         end
     end
     self.queue = keep
+    for _, o in ipairs(dropped) do
+        if message then self.onFail(kind, o.rec, message) else self.onConflict(kind, o.rec, theirs) end
+    end
 end
 
 local function failWrite(self, op, message)
@@ -171,7 +177,7 @@ end
 function C:fetchSetting(name)
     self:enqueue { kind = 'read', go = function(s)
         local v = s.client:getSetting(name)
-        if v ~= nil and not s.settings['pending:' .. name] then s.settings[name] = v end
+        if v ~= nil and not s.pending['n' .. name] then s.settings[name] = v end
     end, fail = function(s) s.asked['s' .. name] = nil end }
 end
 
@@ -199,7 +205,7 @@ function C:refresh()
         for name in pairs(s.asked) do
             if name:sub(1, 1) == 's' then
                 local v = s.client:getSetting(name:sub(2))
-                if v ~= nil and not s.settings['pending:' .. name:sub(2)] then s.settings[name:sub(2)] = v end
+                if v ~= nil and not s.pending['n' .. name:sub(2)] then s.settings[name:sub(2)] = v end
             end
         end
         for lang in pairs(s.glyphLangs) do
@@ -263,16 +269,25 @@ end
 
 function C:setSetting(name, value)
     writable(self)
+    local op = { kind = 'setting', row = 'n' .. name, rec = { name = name, value = value }, prev = self.settings[name] }
     self.settings[name] = value
     self.asked['s' .. name] = true
-    self.settings['pending:' .. name] = true
-    self:enqueue { kind = 'setting', rec = { name = name, value = value }, go = function(s)
+    -- Pending writes are counted in self.pending under the row 'n' .. name, apart
+    -- from the values, so a setting may have any name.
+    self.pending[op.row] = (self.pending[op.row] or 0) + 1
+    op.go = function(s)
         s.client:setSetting(name, value)
-        s.settings['pending:' .. name] = nil
-    end, fail = function(s, o, message)
-        s.settings['pending:' .. name] = nil
+        settle(s, op)
+    end
+    -- A refused write puts back what the setting held before it, and drops the
+    -- queued writes to the same setting that were built on it.
+    op.fail = function(s, o, message)
+        settle(s, o)
+        s.settings[name] = o.prev
+        dropSame(s, o, 'setting', message)
         s.onFail('setting', o.rec, message)
-    end }
+    end
+    self:enqueue(op)
 end
 
 -- Read-only, as on the client (remote.lua): a queued write cannot be taken
