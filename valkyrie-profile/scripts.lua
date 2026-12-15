@@ -63,5 +63,18 @@ function extract_simple_script(fname, script, font, style)
         o:close()
     end
 
-    return ptrsContents, { tokens = tokens, raw = raw, font = fontData, first = 1, style = style }
+    -- Pointer 1 of most scripts is the character table (glyphs 1, 2, 3, ... in
+    -- order): the game reads it to turn ASCII into glyphs, and it is no text.
+    local first = 1
+    local run = 0
+    for _, t in ipairs(tokens[1] or {}) do
+        if t.g ~= run + 1 then break end
+        run = run + 1
+    end
+    if run >= 90 then first = 2 end
+
+    return ptrsContents, {
+        tokens = tokens, raw = raw, font = fontData, first = first, style = style,
+        key = VP.text.scriptKey(script), textboxes = {}, simple = true,
+    }
 end

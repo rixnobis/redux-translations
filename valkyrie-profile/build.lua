@@ -102,13 +102,48 @@ function build.room(file, db)
             for i, c in ipairs(VP.slz.chunks(build.bufferOf(m.data))) do chunks[i] = VP.slz.decode(c) end
             local saved = VP.preview.db
             VP.preview.db = db
-            local entry = VP.preview.patched(chunks[1], chunks[2])
+            local entry = VP.preview.patched(chunks[1], chunks[2], 'room')
             VP.preview.db = saved
             if entry.error then error('script ' .. entry.key .. ': ' .. entry.error) end
             if entry.script then
                 m.data = build.reslz(m.data, { entry.script, entry.font })
                 changed = true
                 for _, p in ipairs(entry.problems or {}) do problems[#problems + 1] = p end
+            end
+        end
+    end
+    if not changed then return nil, problems end
+    return packArchive(members), problems
+end
+
+-- A .sarc (menu and system text): the script is the tag 4 member and its
+-- font either the member's second chunk or the tag 7 member right behind it.
+-- Same contract as build.room.
+function build.sarc(file, db)
+    local members = build.parseArchive(file)
+    local changed, problems = false, {}
+    for k, m in ipairs(members) do
+        if m.tag == 4 then
+            local chunks = {}
+            for i, c in ipairs(VP.slz.chunks(build.bufferOf(m.data))) do chunks[i] = VP.slz.decode(c) end
+            local fontMember, font = nil, chunks[2]
+            if not font and members[k + 1] and members[k + 1].tag == 7 then
+                fontMember = members[k + 1]
+                local fc = VP.slz.chunks(build.bufferOf(fontMember.data))
+                if #fc == 1 then font = VP.slz.decode(fc[1]) end
+            end
+            if font then
+                local saved = VP.preview.db
+                VP.preview.db = db
+                local entry = VP.preview.patched(chunks[1], font, 'simple')
+                VP.preview.db = saved
+                if entry.error then error('script ' .. entry.key .. ': ' .. entry.error) end
+                if entry.script then
+                    m.data = build.reslz(m.data, { entry.script, not fontMember and entry.font or nil })
+                    if fontMember and entry.font then fontMember.data = build.reslz(fontMember.data, { entry.font }) end
+                    changed = true
+                    for _, p in ipairs(entry.problems or {}) do problems[#problems + 1] = p end
+                end
             end
         end
     end
@@ -216,14 +251,15 @@ function build.disc(iso, db, out, report, options)
     for i = 1, VP.constants.indexCount - 1 do
         local entry = VP.globals.index.entries[i]
         local info = VP.globals.filemap[i]
-        if entry and info and info.ftype == 'arcroom' and info.ext == 'arm' then
+        if entry and info and info.ftype == 'arcroom' and (info.ext == 'arm' or info.ext == 'sarc') then
             local file = tostring(iso:open(entry.lba, entry.size * SECTOR, 'M2_FORM1'):read(entry.size * SECTOR))
-            local bytes, problems = build.room(file, db)
+            local bytes, problems
+            if info.ext == 'arm' then bytes, problems = build.room(file, db) else bytes, problems = build.sarc(file, db) end
             if bytes then
                 local n = sectors(#bytes)
                 index = setEntry(index, i, next, n)
-                appended[#appended + 1] = { lba = next, data = bytes }
-                report(string.format('room %d: %d -> %d sectors at LBA %d, %d fit problem(s)', i, entry.size, n, next, #problems))
+                appended[#appended + 1] = { lba = next, data = bytes, name = info.ext == 'sarc' and string.format('SARC%04d', i) or nil }
+                report(string.format('%s %d: %d -> %d sectors at LBA %d, %d fit problem(s)', info.ext == 'arm' and 'room' or 'sarc', i, entry.size, n, next, #problems))
                 next = next + n
             end
         end
