@@ -95,17 +95,28 @@ local function drawConflict(M, v, script, i, e, tokens)
     end)
 end
 
--- The database path and translator row. Returns true when a database is open.
+-- The database path (a file, or a server URL with its token) and translator
+-- row. Returns true when a database is open.
 function tab.drawDatabase(M, v)
     imgui.TextUnformatted('Database')
     imgui.SameLine()
     imgui.SetNextItemWidth(400)
     local _, path = imgui.extra.InputText('##tdbpath', M.path)
     M.path = path
+    local url = M.path:match('^https?://') ~= nil
+    if url then
+        imgui.SameLine()
+        imgui.TextUnformatted('Token')
+        imgui.SameLine()
+        imgui.SetNextItemWidth(150)
+        local _, token = imgui.extra.InputText('##tdbtoken', M.token or '', imgui.constant.InputTextFlags.Password)
+        M.token = token
+    end
     imgui.SameLine()
     if imgui.Button(M.db and M.openPath == M.path and 'Reopen' or 'Open') then
         M.open(M.path)
         v.edits = {}
+        if url and M.db then M.saveConnection() end
     end
     imgui.SameLine()
     imgui.TextUnformatted('Translator')
