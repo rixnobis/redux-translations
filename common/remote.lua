@@ -318,4 +318,37 @@ function client:transaction(fn)
 end
 function client:close() end
 
+-- Wraps a handler for browser clients on other origins (Redux in a web page).
+-- origins lists the allowed origins exactly, e.g. { 'https://tools.psx.dev' }.
+-- A preflight (OPTIONS) from an allowed origin answers 204 with the methods and
+-- headers the client sends, without reaching the handler, so it needs no token;
+-- every other request goes through the handler, and an allowed origin gets
+-- Access-Control-Allow-Origin added to the answer. Other origins get no CORS
+-- headers, so a browser on them cannot read any answer.
+function remote.cors(handler, origins)
+    local allowed = {}
+    for _, o in ipairs(origins or {}) do allowed[o] = true end
+    return function(request)
+        local origin
+        for k, v in pairs(request.headers or {}) do
+            if k:lower() == 'origin' then origin = type(v) == 'table' and v[1] or v end
+        end
+        local ok = origin and allowed[origin]
+        if request.method == 'OPTIONS' then
+            if not ok then return 'HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n' end
+            return 'HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: ' .. origin
+                .. '\r\nAccess-Control-Allow-Methods: GET, POST\r\n'
+                .. 'Access-Control-Allow-Headers: Authorization, Content-Type\r\n'
+                .. 'Access-Control-Max-Age: 600\r\nVary: Origin\r\nContent-Length: 0\r\n\r\n'
+        end
+        local resp = handler(request)
+        if ok and type(resp) == 'string' then
+            resp = resp:gsub('^(HTTP/[^\r]*\r\n)', function(line)
+                return line .. 'Access-Control-Allow-Origin: ' .. origin .. '\r\nVary: Origin\r\n'
+            end, 1)
+        end
+        return resp
+    end
+end
+
 return remote

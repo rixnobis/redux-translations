@@ -194,6 +194,33 @@ eq('glyph not written', jean.backend:getGlyph('fr', 't'), nil)
 local after = marie:put({ key = 'k4', idx = 1, srcHash = 'h', tokens = { { ch = 'T' } }, status = 1 }, 0)
 eq('a write after the refused transaction goes through', after, true)
 
+-- CORS for a browser client on another origin.
+local site = 'https://tools.psx.dev'
+local reached = 0
+local wrapped = remote.cors(function(request) reached = reached + 1 return handler(request) end, { site })
+local function cors(method, origin, token)
+    local h = {}
+    if origin then h.Origin = { origin } end
+    if token then h.Authorization = { 'Bearer ' .. token } end
+    return wrapped({ method = method, headers = h, form = { op = { 'get' }, key = { 'k1' }, idx = { '3' } }, body = '' })
+end
+local r = cors('OPTIONS', site)
+eq('preflight 204', r:match('^HTTP/1%.1 (%d+)'), '204')
+eq('preflight allows the origin', r:match('Access%-Control%-Allow%-Origin: ([^\r]+)'), site)
+eq('preflight allows Authorization', r:match('Allow%-Headers: [^\r]*Authorization') ~= nil, true)
+eq('preflight does not reach the handler', reached, 0)
+r = cors('OPTIONS', 'https://evil.example')
+eq('preflight from another origin refused', r:match('^HTTP/1%.1 (%d+)'), '403')
+eq('refused preflight has no allow-origin', r:find('Allow%-Origin') == nil, true)
+r = cors('POST', site, 'tok-marie')
+eq('allowed origin gets its answer', r:match('^HTTP/1%.1 (%d+)'), '200')
+eq('answer carries allow-origin', r:match('Access%-Control%-Allow%-Origin: ([^\r]+)'), site)
+eq('answer body intact', r:match('\r\n\r\n(.*)$') ~= nil and #r:match('\r\n\r\n(.*)$') == tonumber(r:match('Content%-Length: (%d+)')), true)
+r = cors('POST', site, 'tok-nobody')
+eq('allowed origin, bad token still 401', r:match('^HTTP/1%.1 (%d+)'), '401')
+r = cors('POST', 'https://evil.example', 'tok-marie')
+eq('other origin gets no allow-origin', r:find('Allow%-Origin') == nil, true)
+
 os.remove(path)
 print(string.format('%d passed, %d failed', pass, fail))
 PCSX.quit(fail > 0 and 1 or 0)
