@@ -6,7 +6,8 @@
 -- tokens, raw, textboxes and style. Edit texts are VP.text.toEditable.
 --
 -- The database file is VP_TDB from the environment, or vp-fr.tdb in the current
--- directory, unless VP_TDB_URL names a remote one.
+-- directory, unless VP_TDB_URL names a remote one or the Database field holds
+-- a URL (M.connectionFile remembers the last one opened).
 
 VP.tmodel = VP.tmodel or {}
 local M = VP.tmodel
@@ -16,9 +17,13 @@ M.author = M.author or os.getenv('VP_AUTHOR') or os.getenv('USER') or ''
 -- VP_TDB_URL (with VP_TDB_TOKEN) opens the shared database served by another
 -- Redux (common/remote.lua) instead of the file. Its calls wait on the network
 -- by yielding, so they only work from a coroutine (common/remote-http.lua).
-if not M.remote and os.getenv('VP_TDB_URL') then
-    M.remote = { url = os.getenv('VP_TDB_URL'), token = os.getenv('VP_TDB_TOKEN') or '' }
+if os.getenv('VP_TDB_URL') then
+    M.path, M.token = os.getenv('VP_TDB_URL'), os.getenv('VP_TDB_TOKEN') or ''
 end
+
+-- Redux's settings directory on Linux and in the browser (where it is kept in
+-- the browser's storage), so the last server opened is remembered.
+M.connectionFile = M.connectionFile or ((os.getenv('HOME') or '.') .. '/.config/pcsx-redux/vp-tdb-server.txt')
 
 -- The <window .../> line glyphs.windowGeometry reads, for a textbox as
 -- extractTextboxes found it, with the row's overrides applied.
@@ -68,6 +73,9 @@ require('tmodel').install(M, {
         return F[k]
     end }),
 })
+
+-- No database named in the environment: reconnect to the last server opened.
+if not os.getenv('VP_TDB') and not os.getenv('VP_TDB_URL') then M.loadConnection() end
 
 -- The original page as the game leaves it: window, pages.
 function M.originalPreview(ptrText, extra, i, lookup)

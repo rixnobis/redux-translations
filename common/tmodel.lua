@@ -35,8 +35,15 @@ function T.install(M, game)
     function M.open(path)
         if M.db then M.db:close() end
         M.db, M.dbError = nil, nil
-        -- M.remote ({ url, token }) opens the shared remote database instead of the file.
+        -- A path that is an http(s) URL opens the shared remote database there,
+        -- with M.token, instead of a file (M.remote is then { url, token }).
+        -- A remote set by the caller stays in use whatever the path.
         local target = path
+        if type(path) == 'string' and path:match('^https?://') then
+            M.remote, M.remoteFromPath = { url = path, token = M.token or '' }, true
+        elseif M.remoteFromPath then
+            M.remote, M.remoteFromPath = nil, nil
+        end
         if M.remote then
             require 'remote-http'
             target = { backend = 'remote-cache', path = M.remoteOptions() }
@@ -50,6 +57,25 @@ function T.install(M, game)
             M.dbError = tostring(db)
         end
         return M.db
+    end
+
+    -- M.connectionFile, when the game sets it, remembers the last server opened
+    -- (URL and token, one per line) so the next session reconnects by itself.
+    function M.loadConnection()
+        local f = M.connectionFile and io.open(M.connectionFile, 'r')
+        if not f then return false end
+        local url, token = f:read('*l'), f:read('*l')
+        f:close()
+        if not (url and url:match('^https?://')) then return false end
+        M.path, M.token = url, token or ''
+        return true
+    end
+
+    function M.saveConnection()
+        local f = M.connectionFile and io.open(M.connectionFile, 'w')
+        if not f then return end
+        f:write(M.path, '\n', M.token or '', '\n')
+        f:close()
     end
 
     -- The remote database is used through a local cache and a write queue
