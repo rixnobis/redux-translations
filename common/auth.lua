@@ -111,7 +111,8 @@ function Auth:authenticate(request)
         if k:lower() == 'authorization' then header = type(v) == 'table' and v[1] or v end
     end
     if not header then return nil, 'no token' end
-    local token = header:match('^%s*[Bb]earer%s+(%S+)%s*$')
+    local scheme, token = header:match('^%s*(%a+)%s+(%S+)%s*$')
+    if not scheme or scheme:lower() ~= 'bearer' then token = nil end
     if not token then return nil, 'malformed authorization' end
     self:reload()
     local digest = sha256(token)

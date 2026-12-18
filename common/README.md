@@ -48,5 +48,5 @@ A game supplies its text format and its drawing; these supply the rest.
   `remote-test.lua` tests it in process.
 - `auth.lua` checks each request's bearer token against a tokens file holding
   one `name sha256` line per translator, re-read on every request, and stamps
-  every write with that translator's name. `auth-mint.sh <name> <file>` makes a
+  every string and glyph write with that translator's name. `auth-mint.sh <name> <file>` makes a
   token, appends its line and prints the token once. `auth-test.lua` tests it.

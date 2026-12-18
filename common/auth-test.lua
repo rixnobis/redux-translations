@@ -31,6 +31,7 @@ local function req(v) return { headers = v and { Authorization = { v } } or {} }
 
 eq('marie', a:authenticate(req('Bearer tok-marie')), 'marie')
 eq('jean, uppercase digest in the file', a:authenticate(req('Bearer tok-jean')), 'jean')
+eq('uppercase scheme', a:authenticate(req('BEARER tok-marie')), 'marie')
 eq('lowercase scheme and header name', a:authenticate({ headers = { authorization = { 'bearer tok-marie' } } }), 'marie')
 
 -- Refusals: each must return nil and say why.
