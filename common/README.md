@@ -40,3 +40,13 @@ A game supplies its text format and its drawing; these supply the rest.
   rich editor can take over. `rich-text.js` is that editor: control codes
   written as `{tags}` show as chips, and the browser's spellchecker works on
   the text around them.
+
+## Sharing a database
+
+- `remote.lua` serves a database through Redux's web server and is the
+  `remote` backend that reads and writes it from another Redux.
+  `remote-test.lua` tests it in process.
+- `auth.lua` checks each request's bearer token against a tokens file holding
+  one `name sha256` line per translator, re-read on every request, and stamps
+  every write with that translator's name. `auth-mint.sh <name> <file>` makes a
+  token, appends its line and prints the token once. `auth-test.lua` tests it.
