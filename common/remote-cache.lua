@@ -104,9 +104,14 @@ local function readFile(path)
     if not f then return nil end
     local text = f:read('*a')
     f:close()
-    local chunk = (loadstring or load)(text, '=snapshot')
+    local chunk
+    if setfenv then
+        chunk = loadstring(text, '=snapshot')
+        if chunk then setfenv(chunk, {}) end
+    else
+        chunk = load(text, '=snapshot', 't', {})
+    end
     if not chunk then return nil end
-    if setfenv then setfenv(chunk, {}) end
     local ok, value = pcall(chunk)
     return ok and type(value) == 'table' and value or nil
 end
