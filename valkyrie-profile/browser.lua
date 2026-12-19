@@ -7,6 +7,13 @@
 -- The tree is read straight from the loaded disc: nothing is extracted. SLZ
 -- files and archives are decompressed and split when their node is opened.
 
+-- The browser build of Redux runs PUC-Lua 5.4, where these LuaJIT (5.1) names
+-- are gone or moved. They are aliased once here, before anything else loads.
+loadstring = loadstring or load
+unpack = unpack or table.unpack
+package.loaders = package.loaders or package.searchers
+bit = bit or require('bit')
+
 VP = VP or {}
 VP.globals = VP.globals or {}
 VP.constants = VP.constants or {}
@@ -33,7 +40,10 @@ if not VP.searcher then
         if not text then return '\n\tno file ' .. path .. ' in the mounted archives or on disk' end
         return assert(loadstring(text, '@' .. path))
     end
-    table.insert(package.loaders, 2, VP.searcher)
+    -- First in line: Redux's own archive searchers resolve a bare name next to
+    -- the requiring file, which on PUC-Lua turns vp/tdb.lua's require 'tdb'
+    -- into a require of itself.
+    table.insert(package.loaders, 1, VP.searcher)
     -- Modules shared by the games (require 'tdb'): common/ in the zip,
     -- ../common in a source tree.
     VP.commonSearcher = function(module)
@@ -43,7 +53,7 @@ if not VP.searcher then
             if text then return assert(loadstring(text, '@' .. VP.here .. path)) end
         end
     end
-    table.insert(package.loaders, 3, VP.commonSearcher)
+    table.insert(package.loaders, 2, VP.commonSearcher)
 end
 local function d(name) return require('vp.' .. name:gsub('%.lua$', '')) end
 
