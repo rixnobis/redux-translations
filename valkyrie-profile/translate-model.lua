@@ -22,8 +22,10 @@ if os.getenv('VP_TDB_URL') then
 end
 
 -- Redux's settings directory on Linux and in the browser (where it is kept in
--- the browser's storage), so the last server opened is remembered.
+-- the browser's storage), so the last server opened is remembered, and its rows
+-- and unsent edits are kept there for working offline.
 M.connectionFile = M.connectionFile or ((os.getenv('HOME') or '.') .. '/.config/pcsx-redux/vp-tdb-server.txt')
+M.cacheFile = M.cacheFile or ((os.getenv('HOME') or '.') .. '/.config/pcsx-redux/vp-tdb-cache')
 
 -- The <window .../> line glyphs.windowGeometry reads, for a textbox as
 -- extractTextboxes found it, with the row's overrides applied.
