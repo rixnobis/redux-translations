@@ -223,11 +223,9 @@ function tab.draw(M, v, script, count, view)
         if imgui.RadioButton(tdb.statusNames[s] .. '##st' .. i, e.status == s) then e.status = s end
         imgui.SameLine()
     end
-    imgui.SetNextItemWidth(300)
-    local _, note = imgui.extra.InputTextWithHint('##note' .. i, 'note', e.note)
-    e.note = note
-    imgui.SameLine()
-    if imgui.Button('Save') then
+    -- Save sits right after the status so a narrow window (the browser build)
+    -- still shows it; the note takes the next line.
+    if imgui.Button('Save##save' .. i) then
         if tokens then
             save(M, v, script, i, e, tokens, e.base)
         else
@@ -236,6 +234,9 @@ function tab.draw(M, v, script, count, view)
     end
     imgui.SameLine()
     imgui.TextUnformatted(string.format('(editing version %d)', e.base))
+    imgui.SetNextItemWidth(-1)
+    local _, note = imgui.extra.InputTextWithHint('##note' .. i, 'note', e.note)
+    e.note = note
     if e.message then colored(e.messageColor or GREEN, e.message) end
     if tokens then drawConflict(M, v, script, i, e, tokens) end
 
