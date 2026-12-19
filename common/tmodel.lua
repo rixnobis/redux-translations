@@ -114,6 +114,9 @@ function T.install(M, game)
                 M.watched[rec.key .. '\0' .. rec.idx] = nil
             end
         end
+        -- M.cacheFile, when the game sets it, keeps the server's rows and the
+        -- unsent writes on disk, so work goes on offline and survives a reload.
+        if M.cacheFile and not o.snapshot then o.snapshot = M.cacheFile end
         return o
     end
 
@@ -131,9 +134,18 @@ function T.install(M, game)
 
     -- Called from a draw or a handler: refreshes at most every M.refreshSeconds
     -- (default 5) and not while the last refresh is still queued.
+    -- nil when connected, else the error that made the server unreachable and
+    -- how many edits wait to be sent.
+    function M.offline()
+        local b = M.remote and M.db and M.db.backend
+        if not (b and b.offline) then return nil end
+        return b.offline, b:pendingWrites()
+    end
+
     function M.tick(now)
         if not (M.remote and M.db and M.db.backend.refresh) then return end
         now = now or os.time()
+        if M.db.backend.tick then M.db.backend:tick(now) end
         if M.db.backend:idle() and now - (M.refreshedAt or 0) >= (M.refreshSeconds or 5) then
             M.refreshedAt = now
             M.refresh()
