@@ -30,7 +30,7 @@ A game supplies its text format and its drawing; these supply the rest.
   list the history, and load, save and revert glyphs. `install(M, game)`
   takes the game's text codec, textbox geometry and glyph format.
 - `translate-tab.lua` is the ImGui Translate tab over a model: the database
-  row, one string at a time with its original and its translation, the box
+  row (a file, or a server URL and a token, which the model can remember), one string at a time with its original and its translation, the box
   override, the status, the save with its conflict dialog, and the history.
   The game adds a tools row and its previews.
 - `glyph-editor.lua` is the ImGui glyph editor: the language's characters, a

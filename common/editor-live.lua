@@ -239,6 +239,34 @@ local function checks()
         eq('no conflict raised', e.conflict, nil)
     end)
 
+    step('url-path', function()
+        -- The browser route: a URL typed in the Database field, the token beside it,
+        -- through the real Support.File.httpRequest rather than the test transport.
+        local M = tmodel.install({}, game)
+        M.author, M.token = 'jean', 'tok-jean'
+        nonYielding(function() M.open(url) end)
+        eq('a URL path opens the remote database', M.db ~= nil and M.remote and M.remote.url, url)
+        eq('url-path queue drains', waitIdle(M), true)
+        eq('url-path reads the shared rows', text(M, 4), text(marie, 4))
+        local file = os.tmpname()
+        nonYielding(function() M.open(file) end)
+        eq('a file path after it drops the remote', M.remote, nil)
+        os.remove(file)
+        M.connectionFile = os.tmpname()
+        M.path = url
+        M.saveConnection()
+        local N = tmodel.install({}, game)
+        N.connectionFile = M.connectionFile
+        eq('saved connection loads', N.loadConnection(), true)
+        eq('loaded url', N.path, url)
+        eq('loaded token', N.token, 'tok-jean')
+        local f = io.open(N.connectionFile, 'w') f:write('vp-fr.tdb\n') f:close()
+        N.path, N.token = 'unchanged', nil
+        eq('a non-URL line is not a connection', N.loadConnection(), false)
+        eq('path left alone', N.path, 'unchanged')
+        os.remove(N.connectionFile)
+    end)
+
     step('refused-token', function()
         local bad = editor('nobody', 'tok-nobody')
         nonYielding(function() bad.open() end)
