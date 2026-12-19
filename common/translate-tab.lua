@@ -104,26 +104,29 @@ function tab.drawDatabase(M, v)
     local _, path = imgui.extra.InputText('##tdbpath', M.path)
     M.path = path
     local url = M.path:match('^https?://') ~= nil
-    if url then
-        imgui.SameLine()
-        imgui.TextUnformatted('Token')
-        imgui.SameLine()
-        imgui.SetNextItemWidth(150)
-        local _, token = imgui.extra.InputText('##tdbtoken', M.token or '', imgui.constant.InputTextFlags.Password)
-        M.token = token
-    end
     imgui.SameLine()
     if imgui.Button(M.db and M.openPath == M.path and 'Reopen' or 'Open') then
         M.open(M.path)
         v.edits = {}
         if url and M.db then M.saveConnection() end
     end
-    imgui.SameLine()
-    imgui.TextUnformatted('Translator')
-    imgui.SameLine()
-    imgui.SetNextItemWidth(150)
-    local _, author = imgui.extra.InputText('##tdbauthor', M.author)
-    M.author = author
+    if url then
+        -- On a server the token says who saves (the server stamps the author), so
+        -- it takes the place of the translator name, on a line of its own to fit
+        -- a narrow window.
+        imgui.TextUnformatted('Token')
+        imgui.SameLine()
+        imgui.SetNextItemWidth(300)
+        local _, token = imgui.extra.InputText('##tdbtoken', M.token or '', imgui.constant.InputTextFlags.Password)
+        M.token = token
+    else
+        imgui.SameLine()
+        imgui.TextUnformatted('Translator')
+        imgui.SameLine()
+        imgui.SetNextItemWidth(150)
+        local _, author = imgui.extra.InputText('##tdbauthor', M.author)
+        M.author = author
+    end
     if M.dbError then colored(RED, M.dbError) end
     local offline, pending = M.offline and M.offline()
     if offline then
@@ -220,11 +223,9 @@ function tab.draw(M, v, script, count, view)
         if imgui.RadioButton(tdb.statusNames[s] .. '##st' .. i, e.status == s) then e.status = s end
         imgui.SameLine()
     end
-    imgui.SetNextItemWidth(300)
-    local _, note = imgui.extra.InputTextWithHint('##note' .. i, 'note', e.note)
-    e.note = note
-    imgui.SameLine()
-    if imgui.Button('Save') then
+    -- Save sits right after the status so a narrow window (the browser build)
+    -- still shows it; the note takes the next line.
+    if imgui.Button('Save##save' .. i) then
         if tokens then
             save(M, v, script, i, e, tokens, e.base)
         else
@@ -233,6 +234,9 @@ function tab.draw(M, v, script, count, view)
     end
     imgui.SameLine()
     imgui.TextUnformatted(string.format('(editing version %d)', e.base))
+    imgui.SetNextItemWidth(-1)
+    local _, note = imgui.extra.InputTextWithHint('##note' .. i, 'note', e.note)
+    e.note = note
     if e.message then colored(e.messageColor or GREEN, e.message) end
     if tokens then drawConflict(M, v, script, i, e, tokens) end
 

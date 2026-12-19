@@ -11,7 +11,10 @@
 
 VP.tmodel = VP.tmodel or {}
 local M = VP.tmodel
-M.path = M.path or os.getenv('VP_TDB') or 'vp-fr.tdb'
+-- In the browser build the current directory is memory only and gone on reload, so
+-- the file goes in Redux's settings directory there, which the browser keeps.
+local browserBuild = os.getenv('HOME') == '/home/web_user'
+M.path = M.path or os.getenv('VP_TDB') or (browserBuild and '/home/web_user/.config/pcsx-redux/vp-fr.tdb' or 'vp-fr.tdb')
 M.author = M.author or os.getenv('VP_AUTHOR') or os.getenv('USER') or ''
 
 -- VP_TDB_URL (with VP_TDB_TOKEN) opens the shared database served by another

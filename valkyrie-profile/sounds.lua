@@ -48,14 +48,15 @@ function VP.sounds.viewer(snd, openFile)
     }
     for i, w in ipairs(snd.desc) do lines[#lines + 1] = string.format('  +%02x  %08x', (i - 1) * 4, w) end
     local text = table.concat(lines, '\n')
-    local sound = PCSX.FileViewers.soundViewer(openFile,
+    -- Without PCSX.FileViewers (the browser build) the tab shows the description only.
+    local sound = PCSX.FileViewers and PCSX.FileViewers.soundViewer(openFile,
         { format = 'spu', offset = snd.adpcmOffset, length = snd.adpcmSize, rate = 22050 })
     local v = { name = 'Sound' }
     function v.draw()
         imgui.TextUnformatted(text)
-        sound.draw()
+        if sound then sound.draw() end
     end
-    function v.close() sound.close() end
+    function v.close() if sound then sound.close() end end
     return v
 end
 
