@@ -80,11 +80,12 @@ tdb.backends.remote = {
 
 -- The backend the editor uses: the same client behind a cache and a write
 -- queue (remote-cache.lua), so callers that cannot yield still work. opts as
--- for 'remote', plus onConflict and onFail (see remote-cache.lua).
+-- for 'remote', plus onConflict, onFail and snapshot (see remote-cache.lua).
 tdb.backends['remote-cache'] = {
     open = function(opts)
         local client = remote.client { transport = opts.transport or M.transport(opts), token = opts.token }
-        return require('remote-cache').wrap(client, { run = M.run, onConflict = opts.onConflict, onFail = opts.onFail })
+        return require('remote-cache').wrap(client, { run = M.run, onConflict = opts.onConflict, onFail = opts.onFail,
+            snapshot = opts.snapshot, snapshotKey = opts.snapshot and opts.url })
     end,
 }
 

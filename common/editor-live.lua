@@ -50,8 +50,17 @@ PCSX.WebServer.Handlers['tdb'] = remote.handler(server, auth)
 PCSX.WebServer.Handlers['tdbping'] = function() return 'HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n' end
 
 local sent = 0
+-- down = true plays an unreachable server: every request goes to a port
+-- nothing listens on, so it fails as a refused connection, never reaching the handler.
+local down = false
 local function send(opts, cb)
     sent = sent + 1
+    if down then
+        local o = {}
+        for k, v in pairs(opts) do o[k] = v end
+        o.url = 'http://127.0.0.1:1/'
+        return Support.File.httpRequest(o, cb)
+    end
     return Support.File.httpRequest(opts, cb)
 end
 
@@ -237,6 +246,89 @@ local function checks()
         eq('queue drains', waitIdle(marie), true)
         eq('second queued save applies on top of the first, no conflict', server:get('k1', 4).version, 2)
         eq('no conflict raised', e.conflict, nil)
+    end)
+
+    step('offline', function()
+        -- Offline work: edits queue while the server is unreachable, survive a
+        -- reload through the snapshot files, and go out when it answers again.
+        local function stopped(M)
+            for _ = 1, 300 do
+                if not M.db.backend.working then return true end
+                turn()
+            end
+            return false
+        end
+        local prefix = os.tmpname()
+        local M = editor('marie', 'tok-marie')
+        M.cacheFile = prefix
+        nonYielding(function() M.open() end)
+        eq('offline: opens online', waitIdle(M), true)
+        down = true
+        local e = nonYielding(function() return M.loadEdit(script, 900) end)
+        eq('offline: save answers saved', (nonYielding(function()
+            e.text = 'Hors ligne'
+            return M.save(script, 900, e, M.parse(script, e), e.base)
+        end)), 'saved')
+        eq('offline: worker stops', stopped(M), true)
+        local why, n = M.offline()
+        eq('offline: state says offline', why ~= nil, true)
+        eq('offline: one edit pending', n, 1)
+        eq('offline: the edit stays in the cache', text(M, 900), 'Hors ligne')
+        eq('offline: nothing reached the server', server:get('k1', 900), nil)
+        local f = io.open(prefix .. '-queue.lua')
+        eq('offline: queue snapshot written', f ~= nil, true)
+        if f then f:close() end
+        nonYielding(function() M.tick(os.time() + 100) end)
+        eq('offline: still offline after a retry while down', (M.offline()) ~= nil, true)
+        M.db:close()
+
+        -- The page reloads while still offline: same snapshot, new model.
+        local N = editor('marie', 'tok-marie')
+        N.cacheFile = prefix
+        nonYielding(function() N.open() end)
+        stopped(N)
+        eq('reload: the unsent edit is back in the cache', text(N, 900), 'Hors ligne')
+        local _, n2 = N.offline()
+        eq('reload: still one pending', n2, 1)
+
+        -- Jean changes row 901 on the server while marie edits it offline.
+        local e2 = nonYielding(function() return N.loadEdit(script, 901) end)
+        nonYielding(function()
+            e2.text = 'Version de marie'
+            return N.save(script, 901, e2, N.parse(script, e2), e2.base)
+        end)
+        down = false
+        local jean = editor('jean', 'tok-jean')
+        nonYielding(function() jean.open() end)
+        waitIdle(jean)
+        local je = nonYielding(function() return jean.loadEdit(script, 901) end)
+        nonYielding(function()
+            je.text = 'Version de jean'
+            return jean.save(script, 901, je, jean.parse(script, je), je.base)
+        end)
+        waitIdle(jean)
+
+        -- Back online: the retry sends both; 21 comes back as a conflict.
+        local before = #N.conflicts
+        nonYielding(function() N.tick(os.time() + 100) end)
+        eq('online: queue drains', waitIdle(N), true)
+        eq('online: offline cleared', N.offline(), nil)
+        local s20 = server:get('k1', 900)
+        eq('online: row 900 reached the server', s20 and s20.version == 1 and s20.author, 'marie')
+        eq('online: marie cache holds the stored row 900', text(N, 900), 'Hors ligne')
+        local s21 = server:get('k1', 901)
+        eq('online: jean keeps row 901', s21 and s21.version == 1 and s21.author, 'jean')
+        eq('online: marie gets a conflict for 901', #N.conflicts, before + 1)
+        local c = N.conflicts[#N.conflicts]
+        eq('online: the conflict names row 901', c and c.rec.idx, 901)
+        eq('online: the conflict keeps her text', c and game.editable(tdb.deserialize(c.rec.tokens)), 'Version de marie')
+        f = io.open(prefix .. '-queue.lua')
+        local q = f and f:read('*a') or ''
+        if f then f:close() end
+        eq('online: queue snapshot empty again', q:find('Hors ligne', 1, true), nil)
+        N.db:close()
+        jean.db:close()
+        for _, x in ipairs({ prefix, prefix .. '-queue.lua', prefix .. '-rows.lua' }) do os.remove(x) end
     end)
 
     step('url-path', function()

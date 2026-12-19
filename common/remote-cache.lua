@@ -26,6 +26,18 @@
 -- cache as it was and sets refreshError (cleared by the next one that works).
 -- idle() says whether the queue is empty and
 -- the worker finished.
+--
+-- Offline: an error the server never answered (unreachable, or a 5xx from a
+-- proxy in front of it) does not fail a write. The write goes back to the head
+-- of the queue, offline is set to the message, and tick(now) retries the queue
+-- after a delay that doubles up to 30 seconds; the first call that gets an
+-- answer clears offline. pendingWrites() counts the writes still to send.
+-- With opts.snapshot (a path prefix) and opts.snapshotKey (the server URL),
+-- the cache is saved to <prefix>-rows.lua by tick at most every 2 seconds and
+-- the write queue to <prefix>-queue.lua whenever it changes, and wrap loads
+-- both back when the key matches, so a closed page reopens with its rows and
+-- sends the writes it still owed. A write replayed against a row the server
+-- changed in between comes back as a 409 and goes through onConflict.
 
 local C = {}
 C.__index = C
@@ -43,30 +55,146 @@ function C.wrap(client, opts)
         onFail = opts.onFail or function() end,
         rows = {}, glyphRows = {}, settings = {}, hist = {}, ghist = {}, glyphLangs = {},
         pending = {}, queue = {}, working = false, asked = {}, refreshes = 0, closed = false,
-    }, C)
+        snapshot = opts.snapshot, snapshotKey = opts.snapshotKey, retryDelay = 2,
+    }, C):load()
+end
+
+local function offlineError(message)
+    return message:find('^remote database unreachable') ~= nil or message:find('^remote database error 5%d%d') ~= nil
+end
+
+-- A plain-data serializer for the snapshot files, loaded back with an empty environment.
+local function serialize(v, out)
+    local t = type(v)
+    if t == 'table' then
+        out[#out + 1] = '{'
+        for k, x in pairs(v) do
+            out[#out + 1] = '['
+            serialize(k, out)
+            out[#out + 1] = ']='
+            serialize(x, out)
+            out[#out + 1] = ','
+        end
+        out[#out + 1] = '}'
+    elseif t == 'string' then
+        out[#out + 1] = string.format('%q', v)
+    elseif t == 'number' then
+        out[#out + 1] = string.format('%.17g', v)
+    elseif t == 'boolean' then
+        out[#out + 1] = tostring(v)
+    else
+        out[#out + 1] = 'nil'
+    end
+end
+
+local function writeFile(path, value)
+    local out = { 'return ' }
+    serialize(value, out)
+    local tmp = path .. '.tmp'
+    local f = io.open(tmp, 'wb')
+    if not f then return end
+    f:write(table.concat(out))
+    f:close()
+    os.remove(path)
+    os.rename(tmp, path)
+end
+
+local function readFile(path)
+    local f = io.open(path, 'rb')
+    if not f then return nil end
+    local text = f:read('*a')
+    f:close()
+    local chunk = (loadstring or load)(text, '=snapshot')
+    if not chunk then return nil end
+    if setfenv then setfenv(chunk, {}) end
+    local ok, value = pcall(chunk)
+    return ok and type(value) == 'table' and value or nil
 end
 
 function C:idle() return not self.working and #self.queue == 0 end
+
+function C:pendingWrites()
+    local n = 0
+    for _, o in ipairs(self.queue) do if o.save then n = n + 1 end end
+    return n + (self.inFlight and self.inFlight.save and 1 or 0)
+end
 
 -- Runs queued operations in order, in one coroutine (self.run) so the
 -- transport may yield. An inline transport finishes before enqueue returns.
 function C:enqueue(op)
     self.queue[#self.queue + 1] = op
+    if op.save then self:saveQueue() end
+    if not self.offline then self:start() end
+end
+
+function C:start()
     if self.working then return end
     self.working = true
     self.run(function()
         while #self.queue > 0 and not self.closed do
             local o = table.remove(self.queue, 1)
+            self.inFlight = o
             local ok, err = pcall(o.go, self, o)
-            if not ok then
+            self.inFlight = nil
+            if ok then
+                self.offline, self.retryDelay = nil, 2
+            elseif offlineError(tostring(err)) then
+                self.offline = tostring(err)
+                if o.save then
+                    table.insert(self.queue, 1, o)
+                elseif o.fail then
+                    o.fail(self, o, tostring(err))
+                end
+                break
+            else
                 self.lastError = tostring(err)
                 if o.fail then o.fail(self, o, tostring(err)) end
             end
+            if o.save then self:saveQueue() end
         end
     end, function(ok, err)
         self.working = false
         if not ok then self.lastError = tostring(err) end
+        if self.offline then
+            self.retryAt = (self.clock or os.time)() + self.retryDelay
+            self.retryDelay = math.min(self.retryDelay * 2, 30)
+        end
     end)
+end
+
+-- Called from the editor's frame: retries an offline queue when its delay is
+-- up, and saves the cache snapshot when it changed.
+function C:tick(now)
+    now = now or os.time()
+    if self.offline and not self.working and now >= (self.retryAt or 0) then self:start() end
+    if self.snapshot and self.rowsDirty and now - (self.savedAt or 0) >= 2 then
+        self.savedAt, self.rowsDirty = now, false
+        writeFile(self.snapshot .. '-rows.lua', { key = self.snapshotKey, rows = self.rows,
+            glyphRows = self.glyphRows, settings = self.settings })
+    end
+end
+
+function C:saveQueue()
+    self.rowsDirty = true
+    if not self.snapshot then return end
+    local list = {}
+    local function add(o) if o and o.save then list[#list + 1] = o.save end end
+    add(self.inFlight)
+    for _, o in ipairs(self.queue) do add(o) end
+    writeFile(self.snapshot .. '-queue.lua', { key = self.snapshotKey, writes = list })
+end
+
+function C:load()
+    if not self.snapshot then return self end
+    local rows = readFile(self.snapshot .. '-rows.lua')
+    if rows and rows.key == self.snapshotKey then
+        self.rows, self.glyphRows, self.settings = rows.rows or {}, rows.glyphRows or {}, rows.settings or {}
+    end
+    local q = readFile(self.snapshot .. '-queue.lua')
+    if q and q.key == self.snapshotKey then
+        for _, w in ipairs(q.writes or {}) do self:replay(w) end
+    end
+    return self
 end
 
 local function settle(self, op)
@@ -103,6 +231,7 @@ end
 function C.store(self, row, value)
     local tbl = row:sub(1, 1) == 'g' and self.glyphRows or self.rows
     tbl[row:sub(2)] = value
+    self.rowsDirty = true
 end
 
 -- Reads: from the cache.
@@ -220,6 +349,7 @@ function C:refresh()
         for k, e in pairs(s.ghist) do e.stale = true end
         s.refreshedAt = (s.refreshedAt or 0) + 1
         s.refreshError = nil
+        s.rowsDirty = true
     end }
 end
 
@@ -229,7 +359,14 @@ local function writable(self)
     end
 end
 
-local function write(self, kind, rec, expected, now, cur, curKey, call)
+local calls = {
+    string = function(c, r, e, n) return c:compareAndSet(r, e, n) end,
+    glyph = function(c, r, e, n) return c:compareAndSetGlyph(r, e, n) end,
+}
+
+local queueWrite
+
+local function write(self, kind, rec, expected, now, cur, curKey)
     writable(self)
     local curV = cur and cur.version or 0
     if curV ~= expected then return false, cur end
@@ -238,9 +375,19 @@ local function write(self, kind, rec, expected, now, cur, curKey, call)
     local row = (kind == 'glyph' and 'g' or 's') .. curKey
     self.pending[row] = (self.pending[row] or 0) + 1
     self.store(self, row, stored)
+    queueWrite(self, kind, rec, expected, now, cur, curKey)
+    return true, stored
+end
+
+-- The queued half of a write, also what a snapshot replays: the cache already
+-- holds the provisional row.
+queueWrite = function(self, kind, rec, expected, now, cur, curKey)
+    local call = calls[kind]
+    local row = (kind == 'glyph' and 'g' or 's') .. curKey
     local tdbHist = kind == 'glyph' and self.ghist or self.hist
     local hk = curKey
-    local op = { kind = kind, row = row, rec = rec, prev = cur }
+    local op = { kind = kind, row = row, rec = rec, prev = cur,
+        save = { kind = kind, rec = rec, expected = expected, now = now, prev = cur, key = curKey } }
     op.go = function(s)
         local ok, theirs = call(s.client, rec, expected, now)
         settle(s, op)
@@ -257,23 +404,35 @@ local function write(self, kind, rec, expected, now, cur, curKey, call)
     end
     op.fail = function(s, o, message) failWrite(s, o, message) end
     self:enqueue(op)
-    return true, stored
 end
 
 function C:compareAndSet(rec, expected, now)
-    return write(self, 'string', rec, expected, now, self.rows[skey(rec.key, rec.idx)], skey(rec.key, rec.idx),
-        function(c, r, e, n) return c:compareAndSet(r, e, n) end)
+    return write(self, 'string', rec, expected, now, self.rows[skey(rec.key, rec.idx)], skey(rec.key, rec.idx))
 end
 
 function C:compareAndSetGlyph(rec, expected, now)
-    return write(self, 'glyph', rec, expected, now, self.glyphRows[gkey(rec.lang, rec.ch)], gkey(rec.lang, rec.ch),
-        function(c, r, e, n) return c:compareAndSetGlyph(r, e, n) end)
+    return write(self, 'glyph', rec, expected, now, self.glyphRows[gkey(rec.lang, rec.ch)], gkey(rec.lang, rec.ch))
+end
+
+-- Puts a write from the queue snapshot back in the queue (load).
+function C:replay(w)
+    if w.kind == 'setting' then return self:queueSetting(w.name, w.value, w.prev) end
+    local row = (w.kind == 'glyph' and 'g' or 's') .. w.key
+    self.pending[row] = (self.pending[row] or 0) + 1
+    queueWrite(self, w.kind, w.rec, w.expected, w.now, w.prev, w.key)
 end
 
 function C:setSetting(name, value)
     writable(self)
-    local op = { kind = 'setting', row = 'n' .. name, rec = { name = name, value = value }, prev = self.settings[name] }
+    local prev = self.settings[name]
     self.settings[name] = value
+    self.rowsDirty = true
+    self:queueSetting(name, value, prev)
+end
+
+function C:queueSetting(name, value, prev)
+    local op = { kind = 'setting', row = 'n' .. name, rec = { name = name, value = value }, prev = prev,
+        save = { kind = 'setting', name = name, value = value, prev = prev } }
     self.asked['s' .. name] = true
     -- Pending writes are counted in self.pending under the row 'n' .. name, apart
     -- from the values, so a setting may have any name.

@@ -125,8 +125,33 @@ function tab.drawDatabase(M, v)
     local _, author = imgui.extra.InputText('##tdbauthor', M.author)
     M.author = author
     if M.dbError then colored(RED, M.dbError) end
-    local refreshError = M.refreshError()
-    if refreshError then colored(RED, 'Refresh failed: ' .. refreshError) end
+    local offline, pending = M.offline and M.offline()
+    if offline then
+        colored(tab.YELLOW, string.format('Offline, %d edit%s pending: they are sent when the server answers again.',
+            pending, pending == 1 and '' or 's'))
+    else
+        local refreshError = M.refreshError()
+        if refreshError then colored(RED, 'Refresh failed: ' .. refreshError) end
+    end
+    -- Saves the server refused as stale, including ones replayed after working
+    -- offline, so a translator can redo them on the newer version.
+    if M.conflicts and #M.conflicts > 0 then
+        colored(tab.YELLOW, string.format('%d of your saves met a newer version on the server and were not applied:',
+            #M.conflicts))
+        for _, c in ipairs(M.conflicts) do
+            local r = c.rec or {}
+            if c.kind == 'string' then
+                -- The rec is the backend record, its tokens already serialized.
+                local toks = type(r.tokens) == 'string' and tdb.deserialize(r.tokens) or r.tokens or {}
+                local ok, yours = pcall(M.game.editable, toks)
+                imgui.TextUnformatted(string.format('  %s #%s, yours: %s', tostring(r.key), tostring(r.idx),
+                    ok and yours or '?'))
+            else
+                imgui.TextUnformatted(string.format('  %s %s', c.kind, tostring(r.ch or r.name)))
+            end
+        end
+        if imgui.Button('Dismiss##conflicts') then M.conflicts = {} end
+    end
     if not M.db and not M.dbError then M.open(M.path) end
     M.tick()
     return M.db ~= nil
