@@ -146,7 +146,7 @@ local roomTags = {
 
 -- Same for .agx entries, by the tag's upper 24 bits.
 local function agxKind(tag)
-    local hi = bit.band(tag, 0xffffff00)
+    local hi = tag & 0xffffff00
     if hi == 0x00300900 then return 'script' end
     if hi == 0x00300800 then return 'font' end
     if hi >= 0x00101000 and hi <= 0x00101500 then return 'code' end
@@ -206,7 +206,7 @@ containers.arcgfx = function(node, file)
         offset = offset + size
     end
     pairScripts(children, function(c)
-        local f1 = bit.band(c.tag, 0xffffff00)
+        local f1 = c.tag & 0xffffff00
         if f1 == 0x00300900 then return { 'script' } end
         if f1 == 0x00300800 then return { 'font' } end
     end, function(s, f) return simpleScriptViewer(s, f, 'primary', true) end)
@@ -219,7 +219,7 @@ containers.carc = function(node, file)
     local index = {}
     for i = 1, nfiles do
         local packed = file:readU32At(4 * i)
-        index[i] = { tag = bit.rshift(packed, 24), offset = bit.band(packed, 0xffffff) }
+        index[i] = { tag = packed >> 24, offset = packed & 0xffffff }
     end
     index[nfiles + 1] = { offset = size }
     local children = {}

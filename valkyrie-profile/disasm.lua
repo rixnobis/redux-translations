@@ -223,14 +223,14 @@ VP.disasm.opcodeFromStack = {
 function VP.disasm.step(state)
     state.oPC = state.PC
     state.opcode = state.rdn()
-    state.code = bit.rshift(state.opcode, 24)
-    state.imm8 = bit.band(state.opcode, 0xff)
-    state.imm16 = bit.band(state.opcode, 0xffff)
-    state.imm23 = bit.band(state.opcode, 0x7fffff)
-    state.high8 = bit.band(bit.rshift(state.opcode, 8), 0xff)
-    state.idx2 = bit.rshift(bit.lshift(state.opcode, 9), 12)
-    state.isLocal = bit.band(state.opcode, 0x800000) ~= 0
-    state.fromStack = bit.band(state.opcode, 0x100000) ~= 0
+    state.code = state.opcode >> 24
+    state.imm8 = state.opcode & 0xff
+    state.imm16 = state.opcode & 0xffff
+    state.imm23 = state.opcode & 0x7fffff
+    state.high8 = (state.opcode >> 8) & 0xff
+    state.idx2 = ((state.opcode << 9) & 0xffffffff) >> 12
+    state.isLocal = (state.opcode & 0x800000) ~= 0
+    state.fromStack = (state.opcode & 0x100000) ~= 0
 
     local out = state.out
     if out then out:write(string.format('%08X %08X  ', state.oPC, state.opcode)) end

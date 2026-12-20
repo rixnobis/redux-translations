@@ -169,7 +169,7 @@ function build.agx(file, db)
     local changed, problems = false, {}
     local script, font
     for i, e in ipairs(entries) do
-        local hi = bit.band(e.tag, 0xffffff00)
+        local hi = e.tag & 0xffffff00
         if hi == 0x00300900 then script = i elseif hi == 0x00300800 then font = i end
         if script and font then
             local function plain(entry)
@@ -268,13 +268,13 @@ local function setEntry(index, i, lba, size)
     if size >= 65536 then error('entry ' .. i .. ' is too large for the index') end
     local a = lba + 150
     local m, s, f = math.floor(a / 4500), math.floor(a / 75) % 60, a % 75
-    local plain = { bcd(m), bcd(s), bcd(f), bit.rshift(size, 8) }
+    local plain = { bcd(m), bcd(s), bcd(f), size >> 8 }
     local bytes = ffi.new('uint8_t[?]', #index)
     ffi.copy(bytes, index, #index)
     for j = 0, 3 do
-        bytes[i * 4 + j] = bit.bxor(plain[j + 1], bytes[locsLen - lk + (i * 4 + j) % lk])
+        bytes[i * 4 + j] = plain[j + 1] ~ bytes[locsLen - lk + (i * 4 + j) % lk]
     end
-    bytes[sizeBase + i] = bit.bxor(bit.band(size, 0xff), bytes[sizeBase + VP.constants.indexCount - sk + i % sk])
+    bytes[sizeBase + i] = (size & 0xff) ~ bytes[sizeBase + VP.constants.indexCount - sk + i % sk]
     return ffi.string(bytes, #index)
 end
 

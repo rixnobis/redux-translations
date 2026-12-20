@@ -14,14 +14,14 @@ local CD_SEEK_FILE, CD_READ_FILE = 0x8001175c, 0x8001190c
 local f = assert(io.open(assert(os.getenv('VP_HOOK_BIN'), 'set VP_HOOK_BIN'), 'rb'))
 local code = f:read('*a')
 f:close()
-local function jump(target) return 0x08000000 + bit.band(bit.rshift(target, 2), 0x3ffffff) end
+local function jump(target) return 0x08000000 + ((target >> 2) & 0x3ffffff) end
 local installed = false
 PCSX.addBreakpoint(GAME_BOOT, 'Exec', 4, 'vp read hook install', function()
     if installed then return end
     installed = true
     local mem = PCSX.getMemPtr()
-    ffi.copy(mem + bit.band(CAVE, 0x1fffff), code, #code)
-    local function w32(addr, v) ffi.cast('uint32_t*', mem + bit.band(addr, 0x1fffff))[0] = v end
+    ffi.copy(mem + (CAVE & 0x1fffff), code, #code)
+    local function w32(addr, v) ffi.cast('uint32_t*', mem + (addr & 0x1fffff))[0] = v end
     w32(CD_SEEK_FILE, jump(CAVE)) w32(CD_SEEK_FILE + 4, 0)
     w32(CD_READ_FILE, jump(READ)) w32(CD_READ_FILE + 4, 0)
 end, 'gameBoot')

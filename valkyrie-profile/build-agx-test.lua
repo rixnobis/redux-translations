@@ -163,7 +163,7 @@ local function readBack(index)
         local tag, size = u32(8 * i), u32(8 * i + 4)
         local member = data:sub(off + 1, off + size)
         off = off + size
-        local hi = bit.band(tag, 0xffffff00)
+        local hi = tag & 0xffffff00
         if hi == 0x00300900 and not script then script = VP.slz.decode(VP.slz.chunks(VP.build.bufferOf(member))[1]) end
         if hi == 0x00300800 and not font then font = VP.slz.decode(VP.slz.chunks(VP.build.bufferOf(member))[1]) end
     end

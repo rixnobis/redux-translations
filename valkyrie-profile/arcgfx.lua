@@ -30,7 +30,7 @@ function process_arcgfx(file, fileInfo)
         info.name = info.name .. string.format('-%04i-%08X', i, index[i].extra)
         info.ext = 'out'
 
-        local f1 = bit.band(index[i].extra, 0xffffff00)
+        local f1 = index[i].extra & 0xffffff00
         local handler = nil
         if f1 == 0x00300900 then
             handler = function(f, _)

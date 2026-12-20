@@ -15,8 +15,8 @@ function process_carc(file, fileInfo)
     for i = 1, nfiles do
         local packed = file:readU32()
         index[i] = {
-            extra = bit.rshift(packed, 24),
-            offset = bit.band(packed, 0xffffff),
+            extra = packed >> 24,
+            offset = packed & 0xffffff,
         }
     end
     -- Sentinel terminator so the last entry's size is well-defined.

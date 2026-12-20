@@ -67,9 +67,9 @@ function extractFont(file, fileInfo)
             for j = 1, height do
                 local bits = file:readU16()
                 for k = 1, height do -- should be widths[i]
-                    bits = bit.lshift(bits, 1)
-                    local bit = bit.band(bits, 65536) ~= 0
-                    dest:write(bit and '#' or '.')
+                    bits = bits << 1
+                    local on = (bits & 65536) ~= 0
+                    dest:write(on and '#' or '.')
                 end
                 dest:write '\n'
             end

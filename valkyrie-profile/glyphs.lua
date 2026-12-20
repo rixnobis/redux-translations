@@ -58,7 +58,7 @@ local function buildAtlas()
             local lo, hi = bytes:byte(y * 2 + 1) or 0, bytes:byte(y * 2 + 2) or 0
             local bits = hi * 256 + lo
             for x = 0, math.min(g.width, CELL_W) - 1 do
-                if bit.band(bits, bit.lshift(1, 15 - x)) ~= 0 then
+                if (bits & (1 << (15 - x))) ~= 0 then
                     pix[(cy + y) * w + cx + x] = 0xff000000
                 end
             end
@@ -452,18 +452,18 @@ local function crc32(s)
         crcTable = {}
         for n = 0, 255 do
             local c = n
-            for _ = 1, 8 do c = bit.band(c, 1) ~= 0 and bit.bxor(0xedb88320, bit.rshift(c, 1)) or bit.rshift(c, 1) end
+            for _ = 1, 8 do c = (c & 1) ~= 0 and (0xedb88320 ~ (c >> 1)) or (c >> 1) end
             crcTable[n] = c
         end
     end
     local c = 0xffffffff
-    for i = 1, #s do c = bit.bxor(crcTable[bit.band(bit.bxor(c, s:byte(i)), 0xff)], bit.rshift(c, 8)) end
-    return bit.bxor(c, 0xffffffff)
+    for i = 1, #s do c = crcTable[(c ~ s:byte(i)) & 0xff] ~ (c >> 8) end
+    return c ~ 0xffffffff
 end
 
 local function be32(n)
-    return string.char(bit.band(bit.rshift(n, 24), 255), bit.band(bit.rshift(n, 16), 255),
-        bit.band(bit.rshift(n, 8), 255), bit.band(n, 255))
+    return string.char((n >> 24) & 255, (n >> 16) & 255,
+        (n >> 8) & 255, n & 255)
 end
 
 local function chunk(kind, data) return be32(#data) .. kind .. data .. be32(crc32(kind .. data)) end
@@ -479,8 +479,8 @@ local function zstore(data)
     repeat
         local n = math.min(65535, #data - pos + 1)
         local final = pos + n > #data and 1 or 0
-        out[#out + 1] = string.char(final, bit.band(n, 255), bit.rshift(n, 8), bit.band(bit.bnot(n), 255),
-            bit.band(bit.rshift(bit.bnot(n), 8), 255))
+        out[#out + 1] = string.char(final, n & 255, n >> 8, (~n) & 255,
+            ((~n & 0xffffffff) >> 8) & 255)
         out[#out + 1] = data:sub(pos, pos + n - 1)
         pos = pos + n
     until pos > #data
@@ -508,7 +508,7 @@ function VP.glyphs.pagePng(window, lines, font)
             local bits = (bytes:byte(y * 2 + 2) or 0) * 256 + (bytes:byte(y * 2 + 1) or 0)
             for x = 0, math.min(g.width, CELL_W) - 1 do
                 local px, py = x0 + x, y0 + y
-                if bit.band(bits, bit.lshift(1, 15 - x)) ~= 0 and px < PAGE_W and py < PAGE_H then
+                if (bits & (1 << (15 - x))) ~= 0 and px < PAGE_W and py < PAGE_H then
                     pix[py * PAGE_W + px] = indexOf.ink
                 end
             end
@@ -519,7 +519,7 @@ function VP.glyphs.pagePng(window, lines, font)
     local plte = {}
     for _, name in ipairs(palette) do
         local c = colorOf[name]
-        plte[#plte + 1] = string.char(bit.band(c, 255), bit.band(bit.rshift(c, 8), 255), bit.band(bit.rshift(c, 16), 255))
+        plte[#plte + 1] = string.char(c & 255, (c >> 8) & 255, (c >> 16) & 255)
     end
     local png = '\137PNG\r\n\26\n' ..
         chunk('IHDR', be32(PAGE_W) .. be32(PAGE_H) .. '\8\3\0\0\0') ..

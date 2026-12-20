@@ -31,7 +31,7 @@ end
 function F.encode(rows)
     local out = {}
     for y, r in ipairs(rows) do
-        out[#out + 1] = string.char(bit.band(r, 255), bit.band(bit.rshift(r, 8), 255))
+        out[#out + 1] = string.char(r & 255, (r >> 8) & 255)
     end
     return base64.encode(table.concat(out))
 end
@@ -42,11 +42,11 @@ function F.blank(height)
     return rows
 end
 
-function F.get(rows, x, y) return bit.band(rows[y + 1] or 0, bit.lshift(1, 15 - x)) ~= 0 end
+function F.get(rows, x, y) return ((rows[y + 1] or 0) & (1 << (15 - x))) ~= 0 end
 
 function F.set(rows, x, y, on)
-    local m = bit.lshift(1, 15 - x)
-    rows[y + 1] = on and bit.bor(rows[y + 1], m) or bit.band(rows[y + 1], bit.bnot(m))
+    local m = 1 << (15 - x)
+    rows[y + 1] = on and (rows[y + 1] | m) or (rows[y + 1] & ~m)
 end
 
 -- Columns used by the bitmap: one past the rightmost lit pixel (0 when blank).
@@ -54,7 +54,7 @@ function F.extent(rows)
     local e = 0
     for _, r in ipairs(rows) do
         for x = F.COLUMNS - 1, 0, -1 do
-            if bit.band(r, bit.lshift(1, 15 - x)) ~= 0 then
+            if (r & (1 << (15 - x))) ~= 0 then
                 if x + 1 > e then e = x + 1 end
                 break
             end
@@ -131,8 +131,8 @@ function F.entries(lang, edits)
         local c = s:byte(1)
         if c < 0x80 then return c end
         local n = c >= 0xf0 and 4 or c >= 0xe0 and 3 or 2
-        local v = bit.band(c, bit.rshift(0xff, n + 1))
-        for i = 2, #s do v = v * 64 + bit.band(s:byte(i), 0x3f) end
+        local v = c & (0xff >> (n + 1))
+        for i = 2, #s do v = v * 64 + (s:byte(i) & 0x3f) end
         return v
     end
     table.sort(list, function(a, b) return cp(a.ch) < cp(b.ch) end)

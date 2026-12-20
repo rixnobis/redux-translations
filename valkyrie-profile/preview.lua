@@ -98,13 +98,13 @@ local function patchWord(logic, site, value)
     local w = ffi.cast('uint32_t*', ffi.cast('const char*', logic) + o)[0]
     if site.kind == 'psh' then
         if value < 0 or value >= 0x800000 then error('value out of range: ' .. value) end
-        w = bit.bor(bit.band(w, 0xff800000), value)
+        w = (w & 0xff800000) | value
     elseif site.kind == 'lo' then
         if value < 0 or value > 0xffff then error('value out of range: ' .. value) end
-        w = bit.bor(bit.band(w, 0xffff0000), value)
+        w = (w & 0xffff0000) | value
     else
         if value < 0 or value > 0xffff then error('value out of range: ' .. value) end
-        w = bit.bor(bit.band(w, 0xffff), bit.lshift(value, 16))
+        w = (w & 0xffff) | (value << 16)
     end
     local word = ffi.new('uint32_t[1]', w)
     return logic:sub(1, o) .. ffi.string(word, 4) .. logic:sub(o + 5)
@@ -355,7 +355,7 @@ function preview.patched(script, font, kind)
 end
 
 local mem = PCSX.getMemPtr()
-local function r32(a) return ffi.cast('uint32_t*', mem + bit.band(a, 0x1ffffc))[0] end
+local function r32(a) return ffi.cast('uint32_t*', mem + (a & 0x1ffffc))[0] end
 
 local function decodeChunk(address)
     local scheme = VP.slz.signatures[r32(address)]
@@ -363,7 +363,7 @@ local function decodeChunk(address)
     local sizeIn, sizeOut = r32(address + 4), r32(address + 8)
     return VP.slz.decode({
         scheme = scheme, sizeIn = sizeIn, sizeOut = sizeOut,
-        data = ffi.string(mem + bit.band(address + 16, 0x1fffff), sizeIn),
+        data = ffi.string(mem + ((address + 16) & 0x1fffff), sizeIn),
     }), sizeOut
 end
 
@@ -371,7 +371,7 @@ local pending
 
 local function grow(regs, size, bytes)
     -- Rounded up to a word, and never smaller than what the game decompresses.
-    local want = math.max(size, bit.band(#bytes + 3, bit.bnot(3)))
+    local want = math.max(size, ((#bytes + 3) & ~3))
     regs.GPR.n.a0 = want
     return want
 end
@@ -387,7 +387,7 @@ local function fontChunkOf(site, chunk0)
         return chunk0 + next
     end
     if r32(chunk0 + 12) ~= 0 then error('the script chunk is not the last of its member') end
-    return chunk0 + 16 + bit.band(r32(chunk0 + 4) + 3, bit.bnot(3))
+    return chunk0 + 16 + ((r32(chunk0 + 4) + 3) & ~3)
 end
 
 local function onMalloc()
@@ -430,11 +430,11 @@ local function overwrite(pointer, original, bytes, what)
         note(what .. ': the game got no buffer, not patched')
         return false
     end
-    if ffi.string(mem + bit.band(buf, 0x1fffff), #original) ~= original then
+    if ffi.string(mem + (buf & 0x1fffff), #original) ~= original then
         note(string.format('%s: buffer at %08x does not hold the decoded original, not patched', what, buf))
         return false
     end
-    ffi.copy(mem + bit.band(buf, 0x1fffff), bytes, #bytes)
+    ffi.copy(mem + (buf & 0x1fffff), bytes, #bytes)
     return buf
 end
 
@@ -465,7 +465,7 @@ local function onFontDone(site)
         local at = overwrite(site.font.ptr, p.font, p.entry.font, 'font of ' .. p.entry.key)
         if not at then
             -- The script names glyphs the font does not have: put the original back.
-            ffi.copy(mem + bit.band(p.scriptAt, 0x1fffff), p.script, #p.script)
+            ffi.copy(mem + (p.scriptAt & 0x1fffff), p.script, #p.script)
             note('script ' .. p.entry.key .. ': restored, its font could not be patched')
             return true
         end

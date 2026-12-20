@@ -20,11 +20,11 @@ local function readIndexForIso(iso)
         k[4] = VP.globals.index.keys.locs[(pos * 4 + 3) % VP.constants.indexLocsKeySize]
         k[5] = VP.globals.index.keys.size[pos % VP.constants.indexSizeKeySize]
         local b = {}
-        b[1] = bit.bxor(k[1], clocs:readU8At(pos * 4 + 0))
-        b[2] = bit.bxor(k[2], clocs:readU8At(pos * 4 + 1))
-        b[3] = bit.bxor(k[3], clocs:readU8At(pos * 4 + 2))
-        b[4] = bit.bxor(k[4], clocs:readU8At(pos * 4 + 3))
-        b[5] = bit.bxor(k[5], csize:readU8At(pos))
+        b[1] = k[1] ~ clocs:readU8At(pos * 4 + 0)
+        b[2] = k[2] ~ clocs:readU8At(pos * 4 + 1)
+        b[3] = k[3] ~ clocs:readU8At(pos * 4 + 2)
+        b[4] = k[4] ~ clocs:readU8At(pos * 4 + 3)
+        b[5] = k[5] ~ csize:readU8At(pos)
         local lba = PCSX.isoTools.fromMSF(b[1], b[2], b[3])
         local size = b[4] * 256 + b[5]
         if lba >= 0 then

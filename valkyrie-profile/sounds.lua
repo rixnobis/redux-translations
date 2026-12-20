@@ -29,8 +29,8 @@ function VP.sounds.parse(file)
     for off = snd.adpcmOffset, snd.adpcmOffset + adpcm - 16, 16 do
         local b0, b1 = file:readU8At(off), file:readU8At(off + 1)
         frames = frames + 1
-        if bit.band(b0, 15) > 12 or b1 > 7 then bad = bad + 1 end
-        if not endFrame and bit.band(b1, 1) ~= 0 then endFrame = frames end
+        if (b0 & 15) > 12 or b1 > 7 then bad = bad + 1 end
+        if not endFrame and (b1 & 1) ~= 0 then endFrame = frames end
     end
     snd.frames, snd.badFrames, snd.endFrame = frames, bad, endFrame
     return snd
