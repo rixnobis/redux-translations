@@ -117,7 +117,8 @@ local function editorPage(ge, message, conflict, sample)
                         value = tostring(ge.width) },
                         string.format(' (bitmap %d px wide; retail glyphs advance by width + 1)', F.extent(ge.rows)) },
                     H.p { 'Note ', H.input { type = 'text', name = 'note', value = ge.note or '', size = 30 },
-                        ' Translator ', H.input { type = 'text', name = 'author', value = M.author, size = 12 } },
+                        ' Translator ', H.input { type = 'text', name = 'author', value = M.author, size = 12,
+                            readonly = VP.tweb.shared and true or nil } },
                     H.p { 'Preview text ', H.input { type = 'text', name = 'sample', value = sample, size = 40 } },
                     H.p {
                         H.button { type = 'submit', name = 'action', value = 'preview', 'Preview' }, ' ',

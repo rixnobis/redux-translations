@@ -64,7 +64,7 @@ local function header(back)
     return H.div {
         H.a { href = link { { 'p', 'list' } }, 'Scripts' }, ' | ', H.a { href = link { { 'p', 'glyphs' } }, 'Glyphs' },
         ' | ', H.a { href = link { { 'p', 'tags' } }, 'Control codes' },
-        ' | database ', H.code(M.openPath or M.path),
+        ' | database ', H.code(W.shared or M.openPath or M.path),
         M.db and H.form { method = 'post', action = link { { 'p', 'languages' } }, style = 'display: inline',
             ' | translating from ',
             H.input { type = 'text', name = 'source', value = source, size = 6, title = 'BCP 47 tag, e.g. en' },
@@ -116,6 +116,8 @@ local function pagesBlock(window, pages, font)
 end
 
 local function screenBlock()
+    -- A shared server has no game running for one translator to watch.
+    if W.shared then return false end
     local armed = VP.preview.armed()
     return H.div { class = 'screen',
         H.h3 'Game screen',
@@ -257,7 +259,7 @@ local function editPage(path, i, e, message, conflict)
                     H.p(statuses),
                     H.p {
                         H.label { 'translator ', H.input { type = 'text', name = 'author', size = 12,
-                            value = e.author or M.author } }, ' ',
+                            value = W.shared and M.author or e.author or M.author, readonly = W.shared and true or nil } }, ' ',
                         H.input { type = 'text', name = 'note', value = e.note, placeholder = 'note', size = 40 }, ' ',
                         H.input { type = 'submit', value = 'Save' },
                         string.format(' (editing version %d)', e.base),
@@ -329,6 +331,7 @@ function W.handle(request)
         return redirect(back)
     end
     if p == 'preview' and request.method == 'POST' then
+        if W.shared then return html('403 Forbidden', 'Not here', { H.p 'No game runs on the shared server.' }) end
         local db, dberr = ensureDb()
         if form.on == '1' and db then VP.preview.arm(db) elseif form.on == '0' then VP.preview.disarm() end
         local back = form.back or ''
