@@ -36,7 +36,11 @@ end
 -- A transport for remote.client: request in, status and body out.
 -- opts: url, timeout (milliseconds, default 10000), httpRequest (for tests).
 function M.transport(opts)
-    local send = opts.httpRequest or Support.File.httpRequest
+    local send = opts.httpRequest or (Support and Support.File and Support.File.httpRequest)
+    if type(send) ~= 'function' then
+        error('this Redux has no Support.File.httpRequest, so the remote database cannot be reached;'
+                  .. ' update Redux', 0)
+    end
     return function(request)
         local co, main = coroutine.running()
         if not co or main then error('remote database call outside a coroutine (see remote-http.lua)', 0) end
