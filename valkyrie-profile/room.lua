@@ -95,7 +95,7 @@ local function extractTextboxes(logic, ptrStart, out, ptrsRaws)
     local function txtProcess(pc)
         local opcode = rdOp(pc)
         local txtptr, x, y, width, height, site
-        if bit.band(opcode, 0x00100000) ~= 0 then
+        if (opcode & 0x00100000) ~= 0 then
             -- Operands on the stack. The handler pops the actor id first, then
             -- x, y, width, height and the text pointer, so walking back from
             -- the opcode that is pc-1 (actor), pc-2 (x) ... pc-6 (text). Each
@@ -103,28 +103,28 @@ local function extractTextboxes(logic, ptrStart, out, ptrsRaws)
             local arg = {}
             for i = 2, 6 do
                 local psh = rdOp(pc - i)
-                local op = bit.band(psh, 0xff000000)
-                if op == 0x12000000 then
-                    arg[i] = bit.band(psh, 0x7fffff)
-                elseif op == 0x0B000000 and i ~= 6 then
+                local op = psh >> 24
+                if op == 0x12 then
+                    arg[i] = psh & 0x7fffff
+                elseif op == 0x0B and i ~= 6 then
                     arg[i] = 'var'
                 else
                     return
                 end
             end
-            if bit.band(rdOp(pc - 1), 0xff000000) ~= 0x12000000 then return end
+            if (rdOp(pc - 1) >> 24) ~= 0x12 then return end
             txtptr = arg[6] + 1 - ptrStart
             x = arg[2]; y = arg[3]; width = arg[4]; height = arg[5]
             local function at(i) if arg[i] ~= 'var' then return { pc = pc - i, kind = 'psh' } end end
             site = { x = at(2), y = at(3), width = at(4), height = at(5) }
         else
-            txtptr = bit.band(opcode, 0xffff) + 1 - ptrStart
+            txtptr = (opcode & 0xffff) + 1 - ptrStart
             local arg1 = rdOp(pc + 1)
             local arg2 = rdOp(pc + 2)
-            x = bit.band(arg1, 0xffff)
-            y = bit.rshift(arg1, 16)
-            width = bit.band(arg2, 0xffff)
-            height = bit.rshift(arg2, 16)
+            x = arg1 & 0xffff
+            y = arg1 >> 16
+            width = arg2 & 0xffff
+            height = arg2 >> 16
             site = {
                 x = { pc = pc + 1, kind = 'lo' }, y = { pc = pc + 1, kind = 'hi' },
                 width = { pc = pc + 2, kind = 'lo' }, height = { pc = pc + 2, kind = 'hi' },
@@ -138,18 +138,18 @@ local function extractTextboxes(logic, ptrStart, out, ptrsRaws)
         for i = 1, 6 do psh[i] = rdOp(pc - i) end
         -- psh[1] may be 0x12 or 0x0B; psh[2] must be 0x12 (text pointer arg);
         -- psh[3..6] may be 0x12 or 0x0B.
-        if bit.band(psh[1], 0xff000000) ~= 0x12000000 and bit.band(psh[1], 0xff000000) ~= 0x0B000000 then return end
-        if bit.band(psh[2], 0xff000000) ~= 0x12000000 then return end
+        if (psh[1] >> 24) ~= 0x12 and (psh[1] >> 24) ~= 0x0B then return end
+        if (psh[2] >> 24) ~= 0x12 then return end
         for i = 3, 6 do
-            local op = bit.band(psh[i], 0xff000000)
-            if op ~= 0x12000000 and op ~= 0x0B000000 then return end
+            local op = psh[i] >> 24
+            if op ~= 0x12 and op ~= 0x0B then return end
         end
         local arg = {}
         for i = 1, 6 do
-            if bit.band(psh[i], 0xff000000) == 0x0B000000 then
+            if (psh[i] >> 24) == 0x0B then
                 arg[i] = nil  -- variable, not a literal
             else
-                arg[i] = bit.band(psh[i], 0x7fffff)
+                arg[i] = psh[i] & 0x7fffff
             end
         end
         local txtptr = arg[2] + 1 - ptrStart
@@ -167,12 +167,12 @@ local function extractTextboxes(logic, ptrStart, out, ptrsRaws)
     local function processSubtxt2(pc)
         local psh = {}
         for i = 1, 5 do psh[i] = rdOp(pc - i) end
-        if bit.band(psh[1], 0xff000000) ~= 0x12000000 then return end
-        if bit.band(psh[2], 0xff000000) ~= 0x0B000000 then return end
-        if bit.band(psh[3], 0xff000000) ~= 0x22000000 then return end
-        if bit.band(psh[4], 0xff000000) ~= 0x0B000000 then return end
-        if bit.band(psh[5], 0xff000000) ~= 0xCB000000 then return end
-        local txtptr = bit.band(psh[5], 0xff) + 1 - ptrStart
+        if (psh[1] >> 24) ~= 0x12 then return end
+        if (psh[2] >> 24) ~= 0x0B then return end
+        if (psh[3] >> 24) ~= 0x22 then return end
+        if (psh[4] >> 24) ~= 0x0B then return end
+        if (psh[5] >> 24) ~= 0xcb then return end
+        local txtptr = (psh[5] & 0xff) + 1 - ptrStart
         addTextbox(txtptr, { typ = 'fixed' })
     end
 

@@ -31,12 +31,12 @@ loadlog.events = loadlog.events or {}
 
 local function ram32(address)
     local mem = PCSX.getMemPtr()
-    return ffi.cast('uint32_t*', mem + bit.band(address, 0x1ffffc))[0]
+    return ffi.cast('uint32_t*', mem + (address & 0x1ffffc))[0]
 end
 
 local function ram8(address)
     local mem = PCSX.getMemPtr()
-    return mem[bit.band(address, 0x1fffff)]
+    return mem[(address & 0x1fffff)]
 end
 
 -- The caller of interest is whoever asked for the file. When the call comes

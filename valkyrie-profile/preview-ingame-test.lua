@@ -89,7 +89,7 @@ local function template(ch)
     for y = 0, g.height - 1 do
         local bits = bytes:byte(y * 2 + 2) * 256 + bytes:byte(y * 2 + 1)
         rows[y + 1] = {}
-        for x = 0, g.width - 1 do rows[y + 1][x + 1] = bit.band(bits, bit.lshift(1, 15 - x)) ~= 0 end
+        for x = 0, g.width - 1 do rows[y + 1][x + 1] = (bits & (1 << (15 - x))) ~= 0 end
     end
     return rows, g.width, g.height
 end
@@ -133,7 +133,7 @@ local function look(frame)
     local px = {}
     for k = 0, W * H - 1 do
         local c = p[k]
-        px[k] = bit.band(c, 31) + bit.band(bit.rshift(c, 5), 31) + bit.band(bit.rshift(c, 10), 31)
+        px[k] = (c & 31) + ((c >> 5) & 31) + ((c >> 10) & 31)
     end
     for ch, t in pairs(templates) do
         local x, y = findGlyph(px, W, H, t)

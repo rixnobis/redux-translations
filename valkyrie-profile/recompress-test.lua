@@ -86,7 +86,7 @@ local PATTERN_END = STUB
 local pattern
 do
     local t = {}
-    for a = PATTERN_BASE, PATTERN_END - 1 do t[#t + 1] = string.char(bit.band(bit.bxor(a, bit.rshift(a, 8)) * 0x9d + 0x5a, 0xff)) end
+    for a = PATTERN_BASE, PATTERN_END - 1 do t[#t + 1] = string.char((((a ~ (a >> 8)) * 0x9d + 0x5a) & 0xff)) end
     pattern = table.concat(t)
 end
 local function patternAt(a, n) return pattern:sub(a - PATTERN_BASE + 1, a - PATTERN_BASE + n) end
@@ -194,7 +194,7 @@ do
         for i = 0, n - 1 do
             local base = i * 2352
             -- subheader submode byte; bit 5 set means Form 2
-            if bit.band(frames:byte(base + 19), 0x20) == 0 then parts[#parts + 1] = frames:sub(base + 25, base + 2072) end
+            if (frames:byte(base + 19) & 0x20) == 0 then parts[#parts + 1] = frames:sub(base + 25, base + 2072) end
         end
         stream:write(table.concat(parts))
     end
@@ -253,7 +253,7 @@ for scheme = 1, 2 do
     for _, smp in ipairs(redSamples[scheme]) do
         local p = smp.packed
         local mid = math.floor(#p / 2)
-        local flipped = p:sub(1, mid) .. string.char(bit.bxor(p:byte(mid + 1), 0x5a)) .. p:sub(mid + 2)
+        local flipped = p:sub(1, mid) .. string.char((p:byte(mid + 1) ~ 0x5a)) .. p:sub(mid + 2)
         red.flipped = red.flipped + 1
         if not guestDecode(scheme, flipped, smp.plain) then red.flippedCaught = red.flippedCaught + 1 end
         if scheme == 1 then
