@@ -95,7 +95,7 @@ end
 local function drawGrid(s)
     local ge = s.ge
     local CF = imgui.constant.ColorEditFlags
-    local flags = bit.bor(CF.NoTooltip, CF.NoDragDrop)
+    local flags = CF.NoTooltip | CF.NoDragDrop
     local hoverFlags = imgui.constant.HoveredFlags.AllowWhenBlockedByActiveItem
     if not imgui.IsMouseDown(0) then s.paint = nil end
     -- Where the grid starts, in ImGui screen coordinates (for scripts driving the editor).

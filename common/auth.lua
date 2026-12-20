@@ -12,8 +12,12 @@
 -- authenticate(request) returns the translator's name, or nil and a reason.
 -- stamp(name, rec) returns a copy of rec authored by that name.
 
-local bit = require 'bit'
-local band, bor, bxor, bnot, ror, rshift, tobit = bit.band, bit.bor, bit.bxor, bit.bnot, bit.ror, bit.rshift, bit.tobit
+-- The bitwise operators are 32-bit signed on Redux's LuaJIT and 64-bit on
+-- PUC-Lua 5.4 (the browser build), so every value is masked back to 32 bits
+-- before it is shifted right or rotated, and the digits are formatted from the
+-- value modulo 2^32, which is the same unsigned number on both.
+local M32 = 0xffffffff
+local function ror(x, n) return ((x >> n) | (x << (32 - n))) & M32 end
 
 local K = {
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -32,35 +36,35 @@ local function sha256(msg)
     msg = msg .. '\128' .. string.rep('\0', (55 - len) % 64)
     -- 64-bit big-endian length; strings here are far below 2^32 bytes.
     msg = msg .. '\0\0\0' .. string.char(math.floor(bits / 2 ^ 32) % 256)
-        .. string.char(rshift(bits, 24) % 256, rshift(bits, 16) % 256, rshift(bits, 8) % 256, bits % 256)
+        .. string.char((bits >> 24) & 0xff, (bits >> 16) & 0xff, (bits >> 8) & 0xff, bits & 0xff)
     local h = { 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19 }
     local w = {}
     for chunk = 1, #msg, 64 do
         for i = 0, 15 do
             local a, b, c, d = msg:byte(chunk + i * 4, chunk + i * 4 + 3)
-            w[i] = tobit(a * 0x1000000 + b * 0x10000 + c * 0x100 + d)
+            w[i] = (a << 24 | b << 16 | c << 8 | d) & M32
         end
         for i = 16, 63 do
             local x, y = w[i - 15], w[i - 2]
-            local s0 = bxor(ror(x, 7), ror(x, 18), rshift(x, 3))
-            local s1 = bxor(ror(y, 17), ror(y, 19), rshift(y, 10))
-            w[i] = tobit(w[i - 16] + s0 + w[i - 7] + s1)
+            local s0 = ror(x, 7) ~ ror(x, 18) ~ (x >> 3)
+            local s1 = ror(y, 17) ~ ror(y, 19) ~ (y >> 10)
+            w[i] = (w[i - 16] + s0 + w[i - 7] + s1) & M32
         end
         local a, b, c, d, e, f, g, hh = h[1], h[2], h[3], h[4], h[5], h[6], h[7], h[8]
         for i = 0, 63 do
-            local S1 = bxor(ror(e, 6), ror(e, 11), ror(e, 25))
-            local ch = bxor(band(e, f), band(bnot(e), g))
-            local t1 = tobit(hh + S1 + ch + K[i + 1] + w[i])
-            local S0 = bxor(ror(a, 2), ror(a, 13), ror(a, 22))
-            local maj = bxor(band(a, b), band(a, c), band(b, c))
-            local t2 = tobit(S0 + maj)
-            hh, g, f, e, d, c, b, a = g, f, e, tobit(d + t1), c, b, a, tobit(t1 + t2)
+            local S1 = ror(e, 6) ~ ror(e, 11) ~ ror(e, 25)
+            local ch = (e & f) ~ (~e & g)
+            local t1 = (hh + S1 + ch + K[i + 1] + w[i]) & M32
+            local S0 = ror(a, 2) ~ ror(a, 13) ~ ror(a, 22)
+            local maj = (a & b) ~ (a & c) ~ (b & c)
+            local t2 = (S0 + maj) & M32
+            hh, g, f, e, d, c, b, a = g, f, e, (d + t1) & M32, c, b, a, (t1 + t2) & M32
         end
-        h[1], h[2], h[3], h[4] = tobit(h[1] + a), tobit(h[2] + b), tobit(h[3] + c), tobit(h[4] + d)
-        h[5], h[6], h[7], h[8] = tobit(h[5] + e), tobit(h[6] + f), tobit(h[7] + g), tobit(h[8] + hh)
+        h[1], h[2], h[3], h[4] = (h[1] + a) & M32, (h[2] + b) & M32, (h[3] + c) & M32, (h[4] + d) & M32
+        h[5], h[6], h[7], h[8] = (h[5] + e) & M32, (h[6] + f) & M32, (h[7] + g) & M32, (h[8] + hh) & M32
     end
     local out = {}
-    for i = 1, 8 do out[i] = bit.tohex(h[i], 8) end
+    for i = 1, 8 do out[i] = string.format('%08x', h[i] % 0x100000000) end
     return table.concat(out)
 end
 
@@ -68,7 +72,7 @@ end
 local function same(x, y)
     if #x ~= #y then return false end
     local diff = 0
-    for i = 1, #x do diff = bor(diff, bxor(x:byte(i), y:byte(i))) end
+    for i = 1, #x do diff = diff | (x:byte(i) ~ y:byte(i)) end
     return diff == 0
 end
 
