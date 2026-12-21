@@ -618,10 +618,21 @@ local function checks()
         L.author = 'lena'
         L.open(lp)
         local e = L.loadEdit(script, 1)
+        eq('an untranslated line opens as draft', e.status, tdb.status.draft)
         e.text = 'a'
         local r, row = L.save(script, 1, e, L.parse(script, e), e.base)
         eq('local save is synchronous, saved', r, 'saved')
         eq('local row version 1 readable at once', L.db:get('k1', 1).version, 1)
+        eq('the first save stored draft', L.db:get('k1', 1).status, tdb.status.draft)
+        local u = L.loadEdit(script, 1)
+        u.status = tdb.status.untranslated
+        L.save(script, 1, u, L.parse(script, u), u.base)
+        eq('a row saved untranslated reopens as draft', L.loadEdit(script, 1).status, tdb.status.draft)
+        local rv = L.loadEdit(script, 1)
+        rv.status = tdb.status.reviewed
+        L.save(script, 1, rv, L.parse(script, rv), rv.base)
+        eq('a reviewed row keeps its status', L.loadEdit(script, 1).status, tdb.status.reviewed)
+        e = L.loadEdit(script, 1)
         local stale = L.save(script, 1, e, L.parse(script, e), 0)
         eq('local stale save conflicts synchronously', stale, 'conflict')
         eq('tick and refresh do nothing locally', (L.tick(1e9)), nil)
