@@ -197,7 +197,9 @@ function T.install(M, game)
         local e = {
             base = row and row.version or 0,
             text = game.editable(live and row.tokens or game.source(script, i), lookup),
-            status = live and row.status or tdb.status.untranslated,
+            -- A line still untranslated opens as draft, so saving a first
+            -- translation marks it draft unless the translator picks otherwise.
+            status = live and row.status ~= tdb.status.untranslated and row.status or tdb.status.draft,
             note = live and row.note or '',
             override = live and (row.boxX or row.boxY or row.boxW or row.boxH) and true or false,
             sourceChanged = row and row.srcHash and row.srcHash ~= game.hash(script, i),
