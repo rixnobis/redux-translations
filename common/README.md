@@ -28,7 +28,11 @@ A game supplies its text format and its drawing; these supply the rest.
 - `tmodel.lua` is what the editor views do with the database: load a string
   for editing, save it, count by status, find the next untranslated string,
   list the history, and load, save and revert glyphs. `install(M, game)`
-  takes the game's text codec, textbox geometry and glyph format.
+  takes the game's text codec, textbox geometry and glyph format. When the
+  game lists the strings sharing an original text, a save also fills those
+  still untranslated or still holding the saved string's old translation;
+  one translated differently is never touched. `tmodel-propagate-test.lua`
+  tests it.
 - `translate-tab.lua` is the ImGui Translate tab over a model: the database
   row (a file, or a server URL and a token, which the model can remember), one string at a time with its original and its translation, the box
   override, the status, the save with its conflict dialog, and the history.

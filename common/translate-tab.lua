@@ -45,7 +45,8 @@ end
 local function save(M, v, script, i, e, tokens, expected)
     local result, r = M.save(script, i, e, tokens, expected, v.lookup)
     if result == 'saved' then
-        e.message, e.messageColor = 'Saved as version ' .. r.version, GREEN
+        local also = M.propagatedLine(e)
+        e.message, e.messageColor = 'Saved as version ' .. r.version .. (also and ('. ' .. also) or ''), GREEN
         e.conflict = nil
     elseif result == 'conflict' then
         e.conflict = r
@@ -218,6 +219,22 @@ function tab.draw(M, v, script, count, view)
             local ch, val = imgui.InputInt(f[1] .. '##box' .. i, e[f[2]], 1, 8)
             if ch then e[f[2]] = math.max(0, val) end
         end
+    end
+    local occ = M.editOccurrences(script, i, e)
+    if occ and occ.total > 0 then
+        colored(#occ.differ > 0 and tab.YELLOW or GREEN, M.occurrenceLine(occ))
+        if #occ.differ > 0 and imgui.CollapsingHeader('Lines with a different translation##occ' .. i) then
+            for k, o in ipairs(occ.differ) do
+                if k > 20 then
+                    imgui.TextUnformatted(string.format('and %d more', #occ.differ - 20))
+                    break
+                end
+                imgui.TextUnformatted((o.path or o.key) .. ' #' .. o.i)
+            end
+        end
+        local pc, pv = imgui.Checkbox(string.format('Also save on the %d untranslated line%s and those holding this line\'s current translation##prop%d',
+            #occ.untranslated, #occ.untranslated == 1 and '' or 's', i), e.propagate ~= false)
+        if pc then e.propagate = pv end
     end
     for s = 0, 2 do
         if imgui.RadioButton(tdb.statusNames[s] .. '##st' .. i, e.status == s) then e.status = s end

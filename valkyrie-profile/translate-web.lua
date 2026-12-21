@@ -28,30 +28,7 @@ local richPair = web.richPair
 web.loadRichScript(VP.readFile, { 'common/rich-text.js', '../common/rich-text.js' })
 
 -- path -> room script viewer, over the whole disc, built on first use.
-function W.index()
-    if W.scripts then return W.scripts end
-    local iso = PCSX.getCurrentIso()
-    if not VP.vfs.identify(iso) then return nil, 'The loaded disc is not Valkyrie Profile.' end
-    local list, byPath = {}, {}
-    local function walk(node, path)
-        local children = VP.vfs.expand(node)
-        for _, v in ipairs(node.viewers or {}) do
-            if v.name == 'Room script' then
-                list[#list + 1] = path
-                byPath[path] = v
-            end
-        end
-        for _, c in ipairs(children) do walk(c, path .. '/' .. c.name) end
-    end
-    local function walkDir(dir, path)
-        for _, c in ipairs(VP.vfs.expand(dir)) do
-            if c.isDir then walkDir(c, path .. '/' .. c.name) else walk(c, path .. '/' .. c.name) end
-        end
-    end
-    walkDir(VP.vfs.expand(VP.vfs.root(iso))[2], '')
-    W.scripts = { list = list, byPath = byPath }
-    return W.scripts
-end
+function W.index() return M.roomScripts() end
 
 local function ensureDb()
     if not M.db and not M.dbError then M.open(M.path) end
@@ -222,6 +199,31 @@ local function editPage(path, i, e, message, conflict)
         }
     end
 
+    -- The other lines with this same original text, and the box that copies
+    -- a save to them.
+    local occ = M.editOccurrences(extra, i, e)
+    local occBlock = false
+    if occ and occ.total > 0 then
+        local differ = {}
+        for k, o in ipairs(occ.differ) do
+            if k > 20 then
+                differ[#differ + 1] = string.format(' and %d more', #occ.differ - 20)
+                break
+            end
+            differ[#differ + 1] = ' '
+            differ[#differ + 1] = H.a { href = link { { 'p', 'edit' }, { 'path', o.path }, { 'i', o.i } },
+                o.path:match('[^/]*/[^/]*$') .. ' #' .. o.i }
+        end
+        occBlock = H.div {
+            H.p { class = #occ.differ > 0 and 'yellow' or 'dim', M.occurrenceLine(occ) },
+            #occ.differ > 0 and H.p { 'Different translation in:', differ } or false,
+            H.label { H.input { type = 'checkbox', name = 'propagate', value = '1', checked = e.propagate ~= false },
+                string.format(' Also save on the %d untranslated line%s and those holding this line\'s current translation',
+                    #occ.untranslated, #occ.untranslated == 1 and '' or 's') },
+            H.input { type = 'hidden', name = 'occ', value = '1' },
+        }
+    end
+
     local hist = {}
     for _, line in ipairs(M.history(extra, i, lookup)) do hist[#hist + 1] = H.div(line) end
 
@@ -257,6 +259,7 @@ local function editPage(path, i, e, message, conflict)
                         boxField('height', 'boxH'),
                     },
                     H.p(statuses),
+                    occBlock,
                     H.p {
                         H.label { 'translator ', H.input { type = 'text', name = 'author', size = 12,
                             value = W.shared and M.author or e.author or M.author, readonly = W.shared and true or nil } }, ' ',
@@ -297,6 +300,8 @@ local function save(form)
     e.note = form.note or ''
     if form.author and form.author ~= '' then e.author = form.author end
     e.override = form.override == '1'
+    -- The box is only on the page when the line has other occurrences.
+    if form.occ == '1' then e.propagate = form.propagate == '1' end
     for _, k in ipairs({ 'boxX', 'boxY', 'boxW', 'boxH' }) do e[k] = math.max(0, tonumber(form[k]) or e[k]) end
     local expected = tonumber(form.base) or 0
     e.base = expected
@@ -304,7 +309,10 @@ local function save(form)
     if not tokens then return editPage(path, i, e, { class = 'red', text = 'Not saved: ' .. perr }) end
     local result, r = M.save(extra, i, e, tokens, expected, room.lookup)
     if result == 'saved' then
-        return redirect(link { { 'p', 'edit' }, { 'path', path }, { 'i', i }, { 'saved', r.version } })
+        local n = e.propagated
+        return redirect(link { { 'p', 'edit' }, { 'path', path }, { 'i', i }, { 'saved', r.version },
+            n and { 'filled', n.written } or nil, n and { 'skipped', n.changed } or nil,
+            n and { 'refused', n.refused } or nil })
     elseif result == 'conflict' then
         return editPage(path, i, e, nil, r)
     end
@@ -318,6 +326,10 @@ function W.handle(request)
     if p == 'list' then return listPage(q.q) end
     if p == 'edit' then
         local msg = q.saved and { class = 'green', text = 'Saved as version ' .. q.saved } or nil
+        if msg and q.filled then
+            msg.text = msg.text .. '. ' .. M.propagatedLine({ propagated = { written = tonumber(q.filled) or 0,
+                changed = tonumber(q.skipped) or 0, refused = tonumber(q.refused) or 0 } })
+        end
         return editPage(q.path, tonumber(q.i), nil, msg)
     end
     if p == 'save' and request.method == 'POST' then return save(form) end

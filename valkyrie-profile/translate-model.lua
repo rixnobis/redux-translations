@@ -71,6 +71,7 @@ require('tmodel').install(M, {
     originalBox = function(extra, i) return M.originalBox(extra.textboxes[i]) end,
     saveContext = function(extra, i, lookup) return { box = M.originalBox(extra.textboxes[i]), lookup = lookup } end,
     defaultCharset = function() return VP.constants.font end,
+    occurrences = function(extra, i) return M.occurrencesOf(extra, i) end,
     glyph = setmetatable({}, { __index = function(_, k)
         local F = VP.fontedit
         if k == 'height' then return F.HEIGHT end
@@ -100,4 +101,73 @@ function M.translationPreview(extra, i, e, tokens, lookup)
     local box = VP.tdb.effectiveBox(row or {}, M.originalBox(tb))
     local problems, notes, wrapped = VP.tdb.fitProblems(tokens, box, lookup, M.charset())
     return window, VP.glyphs.scrollPages(wrapped, box.height), problems, notes
+end
+
+-- The room scripts of the loaded disc: { list = paths, byPath = path -> room
+-- script viewer }, or nil and a message. Built on first use.
+function M.roomScripts()
+    if M.rooms then return M.rooms end
+    local iso = PCSX.getCurrentIso()
+    if not VP.vfs.identify(iso) then return nil, 'The loaded disc is not Valkyrie Profile.' end
+    local list, byPath = {}, {}
+    local function walk(node, path)
+        local children = VP.vfs.expand(node)
+        for _, v in ipairs(node.viewers or {}) do
+            if v.name == 'Room script' then
+                list[#list + 1] = path
+                byPath[path] = v
+            end
+        end
+        for _, c in ipairs(children) do walk(c, path .. '/' .. c.name) end
+    end
+    local function walkDir(dir, path)
+        for _, c in ipairs(VP.vfs.expand(dir)) do
+            if c.isDir then walkDir(c, path .. '/' .. c.name) else walk(c, path .. '/' .. c.name) end
+        end
+    end
+    walkDir(VP.vfs.expand(VP.vfs.root(iso))[2], '')
+    M.rooms, M.sources = { list = list, byPath = byPath }, nil
+    return M.rooms
+end
+
+-- Original text (the editable form) -> the room script strings that hold it,
+-- one entry per database row ({ script = extra, i, lookup, path }). Built on
+-- first use by reading every room script of the disc.
+function M.sourceIndex()
+    local rooms, err = M.roomScripts()
+    if not rooms then return nil, err end
+    if M.sources then return M.sources end
+    local byText, seen = {}, {}
+    for _, path in ipairs(rooms.list) do
+        local room = rooms.byPath[path]
+        local ptrs = VP.vfs.ptrs(room)
+        if ptrs then
+            local extra = room.extra
+            room.lookup = room.lookup or resolveFont(extra.font)
+            for i = extra.first, #ptrs do
+                local id = extra.key .. '\0' .. i
+                if not seen[id] then
+                    seen[id] = true
+                    local t = VP.text.toEditable(extra.tokens[i], room.lookup)
+                    local l = byText[t]
+                    if not l then
+                        l = {}
+                        byText[t] = l
+                    end
+                    l[#l + 1] = { script = extra, i = i, lookup = room.lookup, path = path }
+                end
+            end
+        end
+    end
+    M.sources = byText
+    return byText
+end
+
+-- The strings of the disc with the same original text as string i of extra
+-- (itself included), or nil when the disc cannot be indexed. Grouped on the
+-- exact text: control codes and speaker tags count, glyph encodings do not.
+function M.occurrencesOf(extra, i)
+    local idx = M.sourceIndex()
+    if not idx then return nil end
+    return idx[VP.text.toEditable(extra.tokens[i], resolveFont(extra.font))]
 end
