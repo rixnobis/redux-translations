@@ -18,6 +18,8 @@
 --   originalBox(script, i)     { x, y, width, height } of string i, numbers or nil
 --   saveContext(script, i, lookup)  the context handed to beforeSave hooks
 --   defaultCharset()           the characters allowed with no database open
+--   occurrences(script, i)     optional: the other strings with the same original
+--                              text, a list of { script, i, lookup, path }
 --   glyph                      the glyph format, see the Glyphs section below
 --
 -- An edit state is a plain table: base (the version it was loaded from), text,
@@ -248,14 +250,143 @@ function T.install(M, game)
         return row
     end
 
+    -- A row that holds a translation: live and not untranslated.
+    local function translated(row)
+        return row and not row.deletedAt and row.status ~= tdb.status.untranslated
+    end
+    local function same(a, b) return tdb.serialize(a) == tdb.serialize(b) end
+
+    -- The other strings with the same original text as string i, sorted by
+    -- what they hold against string i's stored translation: same (the same
+    -- translation), untranslated, and differ (another translation). Each entry
+    -- is the game's occurrence plus key and row. nil when the game cannot list
+    -- occurrences.
+    function M.occurrences(script, i)
+        if not (game.occurrences and M.db) then return nil end
+        local list = game.occurrences(script, i)
+        if not list then return nil end
+        local mine = M.db:get(game.key(script), i)
+        mine = translated(mine) and mine or nil
+        local r = { total = 0, same = {}, untranslated = {}, differ = {} }
+        local myKey = game.key(script)
+        for _, o in ipairs(list) do
+            local key = game.key(o.script)
+            if not (key == myKey and o.i == i) then
+                local row = M.db:get(key, o.i)
+                local entry = { script = o.script, i = o.i, lookup = o.lookup, path = o.path, key = key, row = row }
+                local into
+                if not translated(row) then
+                    into = r.untranslated
+                elseif mine and same(row.tokens, mine.tokens) then
+                    into = r.same
+                else
+                    into = r.differ
+                end
+                into[#into + 1] = entry
+                r.total = r.total + 1
+            end
+        end
+        return r
+    end
+
+    -- M.occurrences for an edit state, kept on it until its next save (a
+    -- view draws every frame; the list can run to a thousand strings).
+    function M.editOccurrences(script, i, e)
+        if e.occurrences == nil then e.occurrences = M.occurrences(script, i) or false end
+        return e.occurrences or nil
+    end
+
+    -- One line for a view: the other strings sharing this original, and what
+    -- a save would do to them. nil when there are none.
+    function M.occurrenceLine(occ)
+        if not occ or occ.total == 0 then return nil end
+        local s = string.format('Same original text in %d other line%s: %d with this translation, %d untranslated, %d with a different translation.',
+            occ.total, occ.total == 1 and '' or 's', #occ.same, #occ.untranslated, #occ.differ)
+        return s
+    end
+
+    -- What the last save did to the other lines, or nil.
+    function M.propagatedLine(e)
+        local n = e.propagated
+        if not n then return nil end
+        local s = string.format('Also saved on %d other line%s.', n.written, n.written == 1 and '' or 's')
+        if n.changed > 0 then s = s .. string.format(' %d changed meanwhile and were left alone.', n.changed) end
+        if n.refused > 0 then s = s .. string.format(' %d refused it (see those lines).', n.refused) end
+        return s
+    end
+
+    -- Copies a translation just saved on one string to the targets (entries of
+    -- M.occurrences, read before that save). A target is written only if it
+    -- still holds what it held then: no translation, or `previous` (the
+    -- tokens the saved string held, so lines that followed it follow it
+    -- again). Each target keeps its own box override and note. A status the
+    -- target's box refuses (a reviewed line that does not fit) is saved as
+    -- draft. A target that already holds `tokens` is left alone, status
+    -- included: each line keeps its own status. Returns counts: written,
+    -- already, changed (moved on meanwhile, skipped), refused.
+    local function propagate(targets, e, tokens, previous)
+        local n = { written = 0, changed = 0, refused = 0, already = 0 }
+        for _, t in ipairs(targets) do
+            local cur = M.db:get(t.key, t.i)
+            local still = not translated(cur) or (previous and same(cur.tokens, previous))
+            if translated(cur) and same(cur.tokens, tokens) then
+                n.already = n.already + 1
+            elseif not still then
+                n.changed = n.changed + 1
+            else
+                local author = e.author or M.author
+                local row = {
+                    key = t.key, idx = t.i, srcHash = game.hash(t.script, t.i), tokens = tokens, status = e.status,
+                    author = author ~= '' and author or nil,
+                    note = cur and not cur.deletedAt and cur.note or nil,
+                }
+                if cur and not cur.deletedAt then
+                    row.boxX, row.boxY, row.boxW, row.boxH = cur.boxX, cur.boxY, cur.boxW, cur.boxH
+                end
+                local expected = cur and cur.version or 0
+                local context = game.saveContext(t.script, t.i, t.lookup)
+                local ok = M.db:put(row, expected, context)
+                if ok == nil and row.status ~= tdb.status.draft then
+                    row.status = tdb.status.draft
+                    ok = M.db:put(row, expected, context)
+                end
+                if ok then
+                    n.written = n.written + 1
+                elseif ok == false then
+                    n.changed = n.changed + 1
+                else
+                    n.refused = n.refused + 1
+                end
+            end
+        end
+        return n
+    end
+
     -- Saves e as the version after `expected`. Returns 'saved', row;
     -- 'conflict', their row; or 'error', message. On success e.base and
-    -- e.sourceChanged follow.
+    -- e.sourceChanged follow. Unless e.propagate is false, a translated save
+    -- also fills the strings with the same original text that are still
+    -- untranslated or still hold this string's previous translation; the
+    -- counts are in e.propagated.
     function M.save(script, i, e, tokens, expected, lookup)
+        local targets, previous
+        e.propagated = nil
+        if e.propagate ~= false and e.status ~= tdb.status.untranslated then
+            local occ = M.occurrences(script, i)
+            if occ and occ.total > 0 then
+                targets = {}
+                for _, t in ipairs(occ.untranslated) do targets[#targets + 1] = t end
+                for _, t in ipairs(occ.same) do targets[#targets + 1] = t end
+                local old = M.db:get(game.key(script), i)
+                previous = translated(old) and old.tokens or nil
+            end
+        end
         local ok, r = M.db:put(rowFromEdit(script, i, e, tokens), expected, game.saveContext(script, i, lookup))
         if ok then
             e.base, e.sourceChanged, e.serverChanged, e.orig = r.version, false, nil, snapshot(e)
             if M.remote then M.watched[game.key(script) .. '\0' .. i] = { e = e, expected = expected } end
+            if targets and #targets > 0 then e.propagated = propagate(targets, e, tokens, previous) end
+            e.occurrences = nil
             return 'saved', r
         elseif ok == false then
             return 'conflict', r

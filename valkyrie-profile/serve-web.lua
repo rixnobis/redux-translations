@@ -103,3 +103,10 @@ local t0 = os.clock()
 local idx, err = W.index()
 print(string.format('serve-web: %s, tokens %s, %s', os.getenv('VP_TDB'), tokens,
     idx and (#idx.list .. ' room scripts in ' .. string.format('%.1f', os.clock() - t0) .. ' s') or err))
+-- Same for the original-text index behind "N other lines" and propagation.
+if idx then
+    t0 = os.clock()
+    local texts = 0
+    for _ in pairs(M.sourceIndex()) do texts = texts + 1 end
+    print(string.format('serve-web: %d distinct original texts in %.1f s', texts, os.clock() - t0))
+end
