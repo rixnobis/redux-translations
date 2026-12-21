@@ -3,7 +3,8 @@
 --
 --   http://localhost:8080/api/v1/lua/vp
 --
--- It lists the room scripts of the loaded disc, edits one string at a time
+-- It lists the room scripts of the loaded disc with what is left to translate
+-- in each (the lines every room shares counted once), edits one string at a time
 -- with the database's versioned save (a stale version shows both versions),
 -- runs the fit check, and shows the game screen from /api/v1/screen/still.
 --
@@ -11,7 +12,7 @@
 -- edit the database. Run it on localhost only.
 --
 -- Routes are in the query string, since a Lua handler only matches its exact
--- name: ?p=list[&q=filter], ?p=edit&path=...&i=N, and POSTs to ?p=save and
+-- name: ?p=list[&q=filter][&todo=1][&sort=room|left|done|total], ?p=edit&path=...&i=N, and POSTs to ?p=save and
 -- ?p=preview (application/x-www-form-urlencoded).
 
 VP.tweb = VP.tweb or {}
@@ -56,25 +57,102 @@ local function header(back)
     }
 end
 
-local function listPage(q)
+-- A bar of reviewed (green), draft (yellow) and untranslated (grey) lines.
+local function bar(c, total)
+    if total == 0 then return H.span { class = 'dim', '-' } end
+    local function seg(n, color)
+        if n == 0 then return false end
+        return H.span { style = string.format('display: inline-block; height: 0.8em; width: %.2f%%; background: %s',
+            100 * n / total, color) }
+    end
+    return H.span { style = 'display: inline-block; width: 12em; background: #444; line-height: 0',
+        seg(c[2], '#6d6'), seg(c[1], '#ec4') }
+end
+
+local function pct(c, total)
+    if total == 0 then return '-' end
+    return string.format('%d%%', math.floor(100 * (c[1] + c[2]) / total))
+end
+
+-- The recap: what is left per room script, the lines every room shares, and
+-- the whole disc. Query: q filters on the path, todo=1 keeps rooms with
+-- untranslated lines, sort = room | left | done | total.
+local function listPage(q, todo, sort)
     local idx, err = W.index()
     if not idx then return html('200 OK', 'Error', { H.p { class = 'red', err } }) end
+    local db, dberr = ensureDb()
+    if not db then return html('200 OK', 'Error', { H.p { class = 'red', dberr } }) end
+    local recap, rerr = M.recap(db)
+    if not recap then return html('200 OK', 'Error', { H.p { class = 'red', rerr } }) end
+    sort = sort or 'room'
+    local function done(r) return r.total == 0 and 2 or (r[1] + r[2]) / r.total end
+    local order = {
+        room = function(a, b) return a.path < b.path end,
+        left = function(a, b) if a[0] ~= b[0] then return a[0] > b[0] end return a.path < b.path end,
+        done = function(a, b) if done(a) ~= done(b) then return done(a) < done(b) end return a.path < b.path end,
+        total = function(a, b) if a.total ~= b.total then return a.total > b.total end return a.path < b.path end,
+    }
+    table.sort(recap.rooms, order[sort] or order.room)
+    local function here(extra)
+        local params = { { 'p', 'list' } }
+        if q and q ~= '' then params[#params + 1] = { 'q', q } end
+        if todo then params[#params + 1] = { 'todo', '1' } end
+        params[#params + 1] = { 'sort', sort }
+        for _, kv in ipairs(extra or {}) do
+            for k, p in ipairs(params) do if p[1] == kv[1] then table.remove(params, k) break end end
+            params[#params + 1] = kv
+        end
+        return link(params)
+    end
+    local function th(label, key)
+        return H.th { key == sort and label or H.a { href = here { { 'sort', key } }, label } }
+    end
     local rows = {}
-    for _, path in ipairs(idx.list) do
-        if not q or q == '' or path:lower():find(q:lower(), 1, true) then
-            rows[#rows + 1] = H.tr { H.td { H.a { href = link { { 'p', 'edit' }, { 'path', path } }, path } } }
+    for _, r in ipairs(recap.rooms) do
+        local keep = (not q or q == '' or r.path:lower():find(q:lower(), 1, true)) and (not todo or r[0] > 0)
+        if keep then
+            local room = r.path:match('/(%d+)%.arm/') or r.path
+            rows[#rows + 1] = H.tr {
+                H.td { H.a { href = link { { 'p', 'edit' }, { 'path', r.path }, { 'i', r.todo or idx.byPath[r.path].extra.first } },
+                    room }, r.paths > 1 and H.span { class = 'dim', string.format(' (+%d)', r.paths - 1) } or false },
+                H.td { H.span { class = 'dim', r.path } },
+                H.td(tostring(r.total)), H.td(tostring(r[0])), H.td(tostring(r[1])), H.td(tostring(r[2])),
+                H.td { bar(r, r.total) }, H.td(pct(r, r.total)),
+            }
         end
     end
+    local sh = recap.shared
+    local sharedRows = {}
+    for _, t in ipairs(sh.list or {}) do
+        local room = idx.byPath[t.path]
+        sharedRows[#sharedRows + 1] = H.li {
+            H.a { href = link { { 'p', 'edit' }, { 'path', t.path }, { 'i', t.i } },
+                (VP.text.toEditable(room.extra.tokens[t.i], room.lookup or resolveFont(room.extra.font)):gsub('\n', ' / ')) },
+            ' ', H.span { class = 'dim', string.format('(%s, %d rooms)', VP.tdb.statusNames[t.status], t.rows) },
+        }
+    end
+    local T = recap.total
     return html('200 OK', 'VP translation', {
         H.h1 'Valkyrie Profile translation',
         header(),
+        H.p { string.format('Whole disc: %d lines to translate, %d untranslated, %d draft, %d reviewed (%s). ',
+            T.slots, T[0], T[1], T[2], pct(T, T.slots)), bar(T, T.slots) },
+        H.p { string.format('Shared lines (in every room, counted once): %d, %d untranslated, %d draft, %d reviewed. ',
+            sh.texts, sh[0], sh[1], sh[2]), bar(sh, sh.texts) },
+        H.ul(sharedRows),
         H.form { method = 'get', action = BASE,
             H.input { type = 'hidden', name = 'p', value = 'list' },
-            H.input { type = 'text', name = 'q', value = q or '', placeholder = 'filter, e.g. 3613' },
+            H.input { type = 'hidden', name = 'sort', value = sort },
+            H.input { type = 'text', name = 'q', value = q or '', placeholder = 'filter, e.g. 3613' }, ' ',
+            H.label { H.input { type = 'checkbox', name = 'todo', value = '1', checked = todo and true or nil },
+                ' only rooms with untranslated lines' },
             ' ', H.input { type = 'submit', value = 'Filter' },
         },
-        H.p(string.format('%d of %d room scripts', #rows, #idx.list)),
-        H.table { class = 'list', rows },
+        H.p(string.format('%d of %d room scripts (%d paths; rooms sharing a script are one row)', #rows, #recap.rooms, #idx.list)),
+        H.table { class = 'list',
+            H.tr { th('Room', 'room'), H.th 'Script', th('Lines', 'total'), th('Untranslated', 'left'), H.th 'Draft',
+                H.th 'Reviewed', th('Progress', 'done'), H.th '' },
+            rows },
     })
 end
 
@@ -323,7 +401,7 @@ function W.handle(request)
     local q = parseForm(request.urlData.query)
     local p = q.p or 'list'
     local form = request.method == 'POST' and parseForm(request.body) or {}
-    if p == 'list' then return listPage(q.q) end
+    if p == 'list' then return listPage(q.q, q.todo == '1', q.sort) end
     if p == 'edit' then
         local msg = q.saved and { class = 'green', text = 'Saved as version ' .. q.saved } or nil
         if msg and q.filled then

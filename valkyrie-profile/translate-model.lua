@@ -171,3 +171,61 @@ function M.occurrencesOf(extra, i)
     if not idx then return nil end
     return idx[VP.text.toEditable(extra.tokens[i], resolveFont(extra.font))]
 end
+
+-- What is left to translate, per room script, from the database as it is now
+-- (rows written by translate-once count under the status they were saved
+-- with). An original text found in more than half of the room scripts (the
+-- item, artifact and exit messages every room carries) is counted once, in
+-- `shared`, instead of in every room. A text's shared status is the lowest
+-- of its rows. Returns { rooms = { { key, path, paths, total, [0..2] counts,
+-- todo = first untranslated index } }, shared = { texts, [0..2], list = {
+-- { path, i, status, rows } } } (a shared text's first row),
+-- total = { slots = rows counted, [0..2] } }, or nil and a message.
+function M.recap(db)
+    local idx, err = M.sourceIndex()
+    if not idx then return nil, err end
+    local status = {}
+    for row in db:query {} do status[row.key .. '\0' .. row.idx] = row.status end
+    local keys, nkeys = {}, 0
+    local rooms = M.roomScripts()
+    for _, path in ipairs(rooms.list) do
+        local extra = rooms.byPath[path].extra
+        if extra then
+            local r = keys[extra.key]
+            if r then
+                r.paths = r.paths + 1
+            else
+                nkeys = nkeys + 1
+                keys[extra.key] = { key = extra.key, path = path, paths = 1, total = 0, [0] = 0, 0, 0 }
+            end
+        end
+    end
+    local shared = { texts = 0, [0] = 0, 0, 0 }
+    for _, list in pairs(idx) do
+        local isShared = #list * 2 > nkeys
+        local low = 2
+        for _, o in ipairs(list) do
+            local st = status[o.script.key .. '\0' .. o.i] or 0
+            if isShared then
+                if st < low then low = st end
+            else
+                local r = keys[o.script.key]
+                r.total, r[st] = r.total + 1, r[st] + 1
+                if st == 0 and (not r.todo or o.i < r.todo) then r.todo = o.i end
+            end
+        end
+        if isShared then
+            shared.texts, shared[low] = shared.texts + 1, shared[low] + 1
+            shared.list = shared.list or {}
+            shared.list[#shared.list + 1] = { path = list[1].path, i = list[1].i, status = low, rows = #list }
+        end
+    end
+    table.sort(shared.list or {}, function(a, b) return a.i < b.i end)
+    local out, total = {}, { slots = shared.texts, [0] = shared[0], shared[1], shared[2] }
+    for _, r in pairs(keys) do
+        out[#out + 1] = r
+        total.slots = total.slots + r.total
+        for s = 0, 2 do total[s] = total[s] + r[s] end
+    end
+    return { rooms = out, shared = shared, total = total }
+end
