@@ -116,7 +116,7 @@ local function listPage(q, todo, sort)
             rows[#rows + 1] = H.tr {
                 H.td { H.a { href = link { { 'p', 'edit' }, { 'path', r.path }, { 'i', r.todo or idx.byPath[r.path].extra.first } },
                     room }, r.paths > 1 and H.span { class = 'dim', string.format(' (+%d)', r.paths - 1) } or false },
-                H.td { H.span { class = 'dim', r.path } },
+                H.td { H.span { class = 'dim', r.path } }, H.td(r.discs or ''),
                 H.td(tostring(r.total)), H.td(tostring(r[0])), H.td(tostring(r[1])), H.td(tostring(r[2])),
                 H.td { bar(r, r.total) }, H.td(pct(r, r.total)),
             }
@@ -133,11 +133,19 @@ local function listPage(q, todo, sort)
         }
     end
     local T = recap.total
+    -- A line on both discs is one row and counts on each.
+    local discRows = {}
+    for _, d in ipairs(recap.discs or {}) do
+        discRows[#discRows + 1] = d.err and H.p { class = 'red', 'Disc ' .. tostring(d.disc) .. ': ' .. d.err } or
+            H.p { string.format('Disc %s: %d room scripts, %d lines, %d untranslated, %d draft, %d reviewed (%s). ',
+                tostring(d.disc), d.rooms, d.slots, d[0], d[1], d[2], pct(d, d.slots)), bar(d, d.slots) }
+    end
     return html('200 OK', 'VP translation', {
         H.h1 'Valkyrie Profile translation',
         header(),
-        H.p { string.format('Whole disc: %d lines to translate, %d untranslated, %d draft, %d reviewed (%s). ',
+        H.p { string.format('All discs: %d lines to translate, %d untranslated, %d draft, %d reviewed (%s). ',
             T.slots, T[0], T[1], T[2], pct(T, T.slots)), bar(T, T.slots) },
+        discRows,
         H.p { string.format('Shared lines (in every room, counted once): %d, %d untranslated, %d draft, %d reviewed. ',
             sh.texts, sh[0], sh[1], sh[2]), bar(sh, sh.texts) },
         H.ul(sharedRows),
@@ -151,7 +159,7 @@ local function listPage(q, todo, sort)
         },
         H.p(string.format('%d of %d room scripts (%d paths; rooms sharing a script are one row)', #rows, #recap.rooms, #idx.list)),
         H.table { class = 'list',
-            H.tr { th('Room', 'room'), H.th 'Script', th('Lines', 'total'), th('Untranslated', 'left'), H.th 'Draft',
+            H.tr { th('Room', 'room'), H.th 'Script', H.th 'Discs', th('Lines', 'total'), th('Untranslated', 'left'), H.th 'Draft',
                 H.th 'Reviewed', th('Progress', 'done'), H.th '' },
             rows },
     })

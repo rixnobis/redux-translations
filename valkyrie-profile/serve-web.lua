@@ -5,7 +5,9 @@
 --       -dofile valkyrie-profile/serve-web.lua
 --
 -- Env: VP_TDB (the sqlite file common/serve.lua serves as TDB_DB), TDB_TOKENS
--- (the same auth.lua tokens file). Every request needs a token: the page asks
+-- (the same auth.lua tokens file); optional VP_DISC_US2 (the other US disc,
+-- for the per-disc recap) and VP_DISC_JP (a Japanese disc 1, for the
+-- Japanese pane). Every request needs a token: the page asks
 -- for it once and keeps it in a cookie, or a client sends it as a Bearer
 -- Authorization header. Every save is stamped with the token's name, whatever
 -- the form says. The view answers at /api/v1/lua/vp; as with serve.lua, the
@@ -109,4 +111,13 @@ if idx then
     local texts = 0
     for _ in pairs(M.sourceIndex()) do texts = texts + 1 end
     print(string.format('serve-web: %d distinct original texts in %.1f s', texts, os.clock() - t0))
+    -- The other US disc (VP_DISC_US2) for the per-disc recap, and the
+    -- Japanese disc (VP_DISC_JP) for the Japanese pane.
+    t0 = os.clock()
+    for _, d in ipairs(M.discs() or {}) do
+        local n = 0
+        for _ in pairs(d.keys or {}) do n = n + 1 end
+        print(string.format('serve-web: US disc %s: %s', tostring(d.disc), d.err or (n .. ' room scripts')))
+    end
+    print(string.format('serve-web: Japanese disc %s (%.1f s)', VP.jp.status(), os.clock() - t0))
 end

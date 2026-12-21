@@ -103,12 +103,8 @@ function M.translationPreview(extra, i, e, tokens, lookup)
     return window, VP.glyphs.scrollPages(wrapped, box.height), problems, notes
 end
 
--- The room scripts of the loaded disc: { list = paths, byPath = path -> room
--- script viewer }, or nil and a message. Built on first use.
-function M.roomScripts()
-    if M.rooms then return M.rooms end
-    local iso = PCSX.getCurrentIso()
-    if not VP.vfs.identify(iso) then return nil, 'The loaded disc is not Valkyrie Profile.' end
+-- The room scripts of a disc image: list of paths, path -> room script viewer.
+local function walkRooms(iso)
     local list, byPath = {}, {}
     local function walk(node, path)
         local children = VP.vfs.expand(node)
@@ -126,8 +122,63 @@ function M.roomScripts()
         end
     end
     walkDir(VP.vfs.expand(VP.vfs.root(iso))[2], '')
+    return list, byPath
+end
+
+-- The room scripts of the loaded disc: { list = paths, byPath = path -> room
+-- script viewer }, or nil and a message. Built on first use.
+function M.roomScripts()
+    if M.rooms then return M.rooms end
+    local iso = PCSX.getCurrentIso()
+    if not VP.vfs.identify(iso) then return nil, 'The loaded disc is not Valkyrie Profile.' end
+    local list, byPath = walkRooms(iso)
     M.rooms, M.sources = { list = list, byPath = byPath }, nil
     return M.rooms
+end
+
+-- Which room scripts each US disc carries: a list of { disc = n, keys = set of
+-- script keys, err }, the loaded disc first, then the disc image VP_DISC_US2
+-- names (the other US disc). A room script on both discs has one key and so
+-- one set of rows. Built on first use; the other disc is only read, never
+-- edited from.
+function M.discs()
+    if M.discList then return M.discList end
+    local rooms, err = M.roomScripts()
+    if not rooms then return nil, err end
+    local function keysOf(list, byPath)
+        local keys = {}
+        for _, path in ipairs(list) do
+            local room = byPath[path]
+            if VP.vfs.ptrs(room) and room.extra.key then keys[room.extra.key] = true end
+        end
+        return keys
+    end
+    local here = VP.vfs.identify(PCSX.getCurrentIso())
+    local out = { { disc = here.disc, keys = keysOf(rooms.list, rooms.byPath) } }
+    local other = os.getenv('VP_DISC_US2')
+    if other and other ~= '' then
+        local entry = { disc = '?' }
+        local iso = PCSX.openIso(other)
+        local id = VP.vfs.identify(iso)
+        if not id or id.region ~= 'US' then
+            entry.err = 'VP_DISC_US2 is not a US Valkyrie Profile disc'
+        else
+            entry.disc = id.disc
+            -- Expanding a disc's index rewrites the globals the loaded disc's
+            -- tree reads its own index from (as in jp.lua); put them back.
+            local savedEntries, savedIsos = VP.globals.index.entries, VP.globals.isos
+            local ok, r = pcall(function()
+                local list, byPath = walkRooms(iso)
+                return keysOf(list, byPath)
+            end)
+            VP.globals.index.entries, VP.globals.isos = savedEntries, savedIsos
+            if ok then entry.keys = r else entry.err = tostring(r) end
+        end
+        out[#out + 1] = entry
+    end
+    table.sort(out, function(a, b) return tostring(a.disc) < tostring(b.disc) end)
+    M.discList = out
+    return out
 end
 
 -- Original text (the editable form) -> the room script strings that hold it,
@@ -227,5 +278,24 @@ function M.recap(db)
         total.slots = total.slots + r.total
         for s = 0, 2 do total[s] = total[s] + r[s] end
     end
-    return { rooms = out, shared = shared, total = total }
+    -- Per disc: the rooms it carries, with the shared lines counted once.
+    local perDisc = {}
+    for _, d in ipairs(M.discs() or {}) do
+        local t = { disc = d.disc, err = d.err, rooms = 0, slots = 0, [0] = 0, 0, 0 }
+        if d.keys then
+            for _, r in ipairs(out) do
+                if d.keys[r.key] then
+                    r.discs = r.discs and (r.discs .. ', ' .. d.disc) or tostring(d.disc)
+                    t.rooms, t.slots = t.rooms + 1, t.slots + r.total
+                    for s = 0, 2 do t[s] = t[s] + r[s] end
+                end
+            end
+            if t.rooms > 0 then
+                t.slots = t.slots + shared.texts
+                for s = 0, 2 do t[s] = t[s] + shared[s] end
+            end
+        end
+        perDisc[#perDisc + 1] = t
+    end
+    return { rooms = out, shared = shared, total = total, discs = perDisc }
 end
