@@ -65,7 +65,8 @@ local function bar(c, total)
         return H.span { style = string.format('display: inline-block; height: 0.8em; width: %.2f%%; background: %s',
             100 * n / total, color) }
     end
-    return H.span { style = 'display: inline-block; width: 12em; background: #444; line-height: 0',
+    -- Its own height: a room with nothing translated has no segment to give it one.
+    return H.span { style = 'display: inline-block; width: 12em; height: 0.8em; background: #444; line-height: 0',
         seg(c[2], '#6d6'), seg(c[1], '#ec4') }
 end
 
