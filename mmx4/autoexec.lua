@@ -2,12 +2,6 @@
 -- with a Mega Man X4 (USA) disc loaded, then use the "Mega Man X4" window:
 -- "Scan disc" checks the disc, "Build disc" writes a translated .bin/.cue.
 
--- Redux's require() does not search mounted archives yet, so point it at this
--- archive's modules by hand. This goes away once it does.
-for _, m in ipairs { 'reader', 'edcecc', 'iso9660', 'mmx4-index', 'mmx4-disc', 'mmx4-str', 'mmx4-intro', 'mmx4-build' } do
-    package.preload[m] = function() return Support.extra.dofile(m .. '.lua') end
-end
-
 local D = require 'mmx4-disc'
 local index = require 'mmx4-index'
 
