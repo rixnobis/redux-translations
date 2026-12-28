@@ -350,9 +350,9 @@ end
 function VP.text.fnv1a64(s)
     local h = 0xcbf29ce484222325ULL
     for i = 1, #s do
-        h = bit.bxor(h, s:byte(i)) * 0x100000001b3ULL
+        h = (h ~ s:byte(i)) * 0x100000001b3ULL
     end
-    return bit.tohex(h, 16)
+    return string.format('%016x', h)
 end
 
 -- Key of a room script: FNV-1a 64 over its raw bytes (logic, pointers and
