@@ -223,6 +223,76 @@ function M.occurrencesOf(extra, i)
     return idx[VP.text.toEditable(extra.tokens[i], resolveFont(extra.font))]
 end
 
+-- Text as the word search compares it: control codes dropped, line breaks as
+-- spaces, no case, no accents, and the game's wide punctuation as ASCII.
+local folded = { ['\194\160'] = ' ', ['’'] = "'", ['‘'] = "'", ['“'] = '"', ['”'] = '"', ['…'] = '...', ['œ'] = 'oe',
+    ['Œ'] = 'oe', ['æ'] = 'ae', ['Æ'] = 'ae' }
+for plain, letters in pairs { a = 'àáâãäåÀÁÂÃÄÅ', c = 'çÇ', e = 'éèêëÉÈÊË', i = 'ìíîïÌÍÎÏ', n = 'ñÑ', o = 'òóôõöÒÓÔÕÖ',
+    u = 'ùúûüÙÚÛÜ', y = 'ýÿÝŸ' } do
+    for ch in letters:gmatch('[\194-\244][\128-\191]+') do folded[ch] = plain end
+end
+for c = 0x21, 0x7e do
+    local low = c - 0x20
+    folded[string.char(0xef, low < 0x40 and 0xbc or 0xbd, 0x80 + low % 0x40)] = string.char(c)
+end
+
+-- The editable form without its control codes, {{ and }} as the braces they are.
+function M.plain(text)
+    return (text:gsub('{{', '\1'):gsub('}}', '\2'):gsub('{[^{}]*}', ''):gsub('\1', '{'):gsub('\2', '}'))
+end
+
+function M.fold(text)
+    text = M.plain(text):gsub('[\194-\244][\128-\191]+', folded)
+    return (text:lower():gsub('%s+', ' '))
+end
+
+-- The lines whose original or translation holds every word of `words` (or a
+-- longer word starting with it), in room order: { text, trans (nil when
+-- untranslated), places = { { path, i } } }. A line repeated in several rooms is
+-- listed once per translation it has, so rooms that differ can be told apart.
+function M.search(db, words)
+    local idx, err = M.sourceIndex()
+    if not idx then return nil, err end
+    local wanted = {}
+    for w in M.fold(words):gmatch('%S+') do
+        wanted[#wanted + 1] = (w:match('^%w') and '%f[%w]' or '') .. w:gsub('%p', '%%%0')
+    end
+    if #wanted == 0 then return {} end
+    local function holds(text)
+        text = M.fold(text)
+        for _, w in ipairs(wanted) do if not text:find(w) then return false end end
+        return true
+    end
+    local rows = {}
+    for row in db:query {} do
+        if row.status ~= VP.tdb.status.untranslated then rows[row.key .. '\0' .. row.idx] = row end
+    end
+    local out = {}
+    for text, list in pairs(idx) do
+        local inSource = holds(text)
+        -- Rooms can translate one original differently: a hit per translation.
+        local hits = {}
+        for _, o in ipairs(list) do
+            local row = rows[o.script.key .. '\0' .. o.i]
+            local trans = row and VP.text.toEditable(row.tokens, o.lookup) or nil
+            local hit = hits[trans or false]
+            if hit == nil then
+                hit = (inSource or trans and holds(trans)) and { text = text, trans = trans, places = {} } or false
+                hits[trans or false] = hit
+                if hit then out[#out + 1] = hit end
+            end
+            if hit then hit.places[#hit.places + 1] = { path = o.path, i = o.i } end
+        end
+    end
+    table.sort(out, function(a, b)
+        local p, q = a.places[1], b.places[1]
+        if p.path ~= q.path then return p.path < q.path end
+        if p.i ~= q.i then return p.i < q.i end
+        return a.text < b.text
+    end)
+    return out
+end
+
 -- What is left to translate, per room script, from the database as it is now
 -- (rows written by translate-once count under the status they were saved
 -- with). An original text found in more than half of the room scripts (the

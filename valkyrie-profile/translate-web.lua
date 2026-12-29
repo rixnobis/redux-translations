@@ -12,7 +12,8 @@
 -- edit the database. Run it on localhost only.
 --
 -- Routes are in the query string, since a Lua handler only matches its exact
--- name: ?p=list[&q=filter][&todo=1][&sort=room|left|done|total], ?p=edit&path=...&i=N, and POSTs to ?p=save and
+-- name: ?p=list[&q=filter][&todo=1][&sort=room|left|done|total], ?p=edit&path=...&i=N,
+-- ?p=search&words=..., and POSTs to ?p=save and
 -- ?p=preview (application/x-www-form-urlencoded).
 
 VP.tweb = VP.tweb or {}
@@ -40,7 +41,8 @@ end
 local function header(back)
     local target, source = M.languages()
     return H.div {
-        H.a { href = link { { 'p', 'list' } }, 'Scripts' }, ' | ', H.a { href = link { { 'p', 'glyphs' } }, 'Glyphs' },
+        H.a { href = link { { 'p', 'list' } }, 'Scripts' }, ' | ',
+        H.a { href = link { { 'p', 'search' } }, 'Search' }, ' | ', H.a { href = link { { 'p', 'glyphs' } }, 'Glyphs' },
         ' | ', H.a { href = link { { 'p', 'tags' } }, 'Control codes' },
         ' | database ', H.code(W.shared or M.openPath or M.path),
         M.db and H.form { method = 'post', action = link { { 'p', 'languages' } }, style = 'display: inline',
@@ -73,6 +75,53 @@ end
 local function pct(c, total)
     if total == 0 then return '-' end
     return string.format('%d%%', math.floor(100 * (c[1] + c[2]) / total))
+end
+
+local function searchForm(words)
+    return H.form { method = 'get', action = BASE,
+        H.input { type = 'hidden', name = 'p', value = 'search' },
+        H.input { type = 'text', name = 'words', size = 40, value = words or '',
+            placeholder = 'words of a line, original or translated' },
+        ' ', H.input { type = 'submit', value = 'Search' },
+    }
+end
+
+local MAX_HITS, MAX_ROOMS = 200, 6
+
+-- Query: words, all of which a line has to hold (M.search).
+local function searchPage(words)
+    words = words or ''
+    local db, dberr = ensureDb()
+    if not db then return html('200 OK', 'Error', { H.p { class = 'red', dberr } }) end
+    local hits, err = M.search(db, words)
+    if not hits then return html('200 OK', 'Error', { H.p { class = 'red', err } }) end
+    -- The words are looked for without the control codes, so show none.
+    local function plain(text) return (M.plain(text):gsub('%s*\n%s*', ' / '):gsub('^ / ', '')) end
+    local rows = {}
+    for n, hit in ipairs(hits) do
+        if n > MAX_HITS then break end
+        local rooms = {}
+        for k, place in ipairs(hit.places) do
+            if k > MAX_ROOMS then
+                rooms[#rooms + 1] = H.span { class = 'dim', string.format('+%d', #hit.places - MAX_ROOMS) }
+                break
+            end
+            rooms[#rooms + 1] = H.a { href = link { { 'p', 'edit' }, { 'path', place.path }, { 'i', place.i } },
+                place.path:match('/(%d+)%.arm/') or place.path }
+            rooms[#rooms + 1] = ' '
+        end
+        rows[#rows + 1] = H.tr { H.td(rooms), H.td(plain(hit.text)),
+            H.td { hit.trans and plain(hit.trans) or H.span { class = 'dim', 'untranslated' } } }
+    end
+    return html('200 OK', 'Search', {
+        H.h1 'Search',
+        header(),
+        searchForm(words),
+        words:find('%S') and H.p(string.format('%d lines found%s.', #hits,
+            #hits > MAX_HITS and string.format(', the first %d shown: add a word', MAX_HITS) or '')) or false,
+        #rows > 0 and H.table { class = 'list',
+            H.tr { H.th 'Room', H.th 'Original', H.th 'Translation' }, rows } or false,
+    })
 end
 
 -- The recap: what is left per room script, the lines every room shares, and
@@ -149,10 +198,11 @@ local function listPage(q, todo, sort)
         H.p { string.format('Shared lines (in every room, counted once): %d, %d untranslated, %d draft, %d reviewed. ',
             sh.texts, sh[0], sh[1], sh[2]), bar(sh, sh.texts) },
         H.ul(sharedRows),
+        searchForm(),
         H.form { method = 'get', action = BASE,
             H.input { type = 'hidden', name = 'p', value = 'list' },
             H.input { type = 'hidden', name = 'sort', value = sort },
-            H.input { type = 'text', name = 'q', value = q or '', placeholder = 'filter, e.g. 3613' }, ' ',
+            H.input { type = 'text', name = 'q', value = q or '', placeholder = 'room number, e.g. 3613' }, ' ',
             H.label { H.input { type = 'checkbox', name = 'todo', value = '1', checked = todo and true or nil },
                 ' only rooms with untranslated lines' },
             ' ', H.input { type = 'submit', value = 'Filter' },
@@ -410,6 +460,7 @@ function W.handle(request)
     local q = parseForm(request.urlData.query)
     local p = q.p or 'list'
     local form = request.method == 'POST' and parseForm(request.body) or {}
+    if p == 'search' then return searchPage(q.words) end
     if p == 'list' then return listPage(q.q, q.todo == '1', q.sort) end
     if p == 'edit' then
         local msg = q.saved and { class = 'green', text = 'Saved as version ' .. q.saved } or nil
