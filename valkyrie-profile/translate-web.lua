@@ -96,7 +96,7 @@ local function searchPage(words)
     local hits, err = M.search(db, words)
     if not hits then return html('200 OK', 'Error', { H.p { class = 'red', err } }) end
     -- The words are looked for without the control codes, so show none.
-    local function plain(text) return (text:gsub('{[^{}]*}', ''):gsub('%s*\n%s*', ' / '):gsub('^ / ', '')) end
+    local function plain(text) return (M.plain(text):gsub('%s*\n%s*', ' / '):gsub('^ / ', '')) end
     local rows = {}
     for n, hit in ipairs(hits) do
         if n > MAX_HITS then break end

@@ -227,22 +227,29 @@ end
 -- spaces, no case, no accents, and the game's wide punctuation as ASCII.
 local folded = { ['\194\160'] = ' ', ['’'] = "'", ['‘'] = "'", ['“'] = '"', ['”'] = '"', ['…'] = '...', ['œ'] = 'oe',
     ['Œ'] = 'oe', ['æ'] = 'ae', ['Æ'] = 'ae' }
-for plain, letters in pairs { a = 'àâäÀÂÄ', c = 'çÇ', e = 'éèêëÉÈÊË', i = 'îïÎÏ', o = 'ôöÔÖ', u = 'ùûüÙÛÜ', y = 'ÿŸ' } do
+for plain, letters in pairs { a = 'àáâãäåÀÁÂÃÄÅ', c = 'çÇ', e = 'éèêëÉÈÊË', i = 'ìíîïÌÍÎÏ', n = 'ñÑ', o = 'òóôõöÒÓÔÕÖ',
+    u = 'ùúûüÙÚÛÜ', y = 'ýÿÝŸ' } do
     for ch in letters:gmatch('[\194-\244][\128-\191]+') do folded[ch] = plain end
 end
 for c = 0x21, 0x7e do
     local low = c - 0x20
     folded[string.char(0xef, low < 0x40 and 0xbc or 0xbd, 0x80 + low % 0x40)] = string.char(c)
 end
+
+-- The editable form without its control codes, {{ and }} as the braces they are.
+function M.plain(text)
+    return (text:gsub('{{', '\1'):gsub('}}', '\2'):gsub('{[^{}]*}', ''):gsub('\1', '{'):gsub('\2', '}'))
+end
+
 function M.fold(text)
-    text = text:gsub('{{', '\1'):gsub('{[^{}]*}', ''):gsub('\1', '{'):gsub('}}', '}')
-    text = text:gsub('[\194-\244][\128-\191]+', folded)
+    text = M.plain(text):gsub('[\194-\244][\128-\191]+', folded)
     return (text:lower():gsub('%s+', ' '))
 end
 
 -- The lines whose original or translation holds every word of `words` (or a
--- longer word starting with it), a line repeated in several rooms listed once: { text, trans (nil when untranslated),
--- places = { { path, i } } }, in room order.
+-- longer word starting with it), in room order: { text, trans (nil when
+-- untranslated), places = { { path, i } } }. A line repeated in several rooms is
+-- listed once per translation it has, so rooms that differ can be told apart.
 function M.search(db, words)
     local idx, err = M.sourceIndex()
     if not idx then return nil, err end
