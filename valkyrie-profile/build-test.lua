@@ -12,6 +12,7 @@
 
 local here = debug.getinfo(1, 'S').source:match('^@(.*/)') or './'
 Support.extra.dofile(here .. 'browser.lua')
+local placed = Support.extra.dofile(here .. 'placed-test.lua')
 
 local ROOM, FIND, REPL = 3613, 'I must hurry!', 'Je dois me dépêcher !'
 local outDir = assert(os.getenv('VP_OUT'), 'set VP_OUT to an output directory')
@@ -56,15 +57,6 @@ do
 end
 local origEntries = {}
 for k, e in pairs(VP.globals.index.entries) do origEntries[k] = { lba = e.lba, size = e.size } end
-
--- A rebuilt file has its own place: no other file of the disc's index is in it.
-local function placed(e)
-    if not e then return false end
-    for _, other in pairs(VP.globals.index.entries) do
-        if other ~= e and other.lba < e.lba + e.size and e.lba < other.lba + other.size then return false end
-    end
-    return true
-end
 
 -- The translated line, found the way the editor shows it.
 local function findViewer()
