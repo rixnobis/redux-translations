@@ -311,7 +311,7 @@ end
 -- item, artifact and exit messages every room carries) is counted once, in
 -- `shared`, instead of in every room. A text's shared status is the lowest
 -- of its rows. Returns { rooms = { { key, path, paths, total, [0..2] counts,
--- todo = first untranslated index } }, shared = { texts, [0..2], list = {
+-- todo = first untranslated index, draft = first draft index } }, shared = { texts, [0..2], list = {
 -- { path, i, status, rows } } } (a shared text's first row),
 -- total = { slots = rows counted, [0..2] } }, or nil and a message.
 function M.recap(db)
@@ -345,6 +345,7 @@ function M.recap(db)
                 local r = keys[o.script.key]
                 r.total, r[st] = r.total + 1, r[st] + 1
                 if st == 0 and (not r.todo or o.i < r.todo) then r.todo = o.i end
+                if st == 1 and (not r.draft or o.i < r.draft) then r.draft = o.i end
             end
         end
         if isShared then

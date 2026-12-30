@@ -181,8 +181,13 @@ function tab.draw(M, v, script, count, view)
     if changed then v.cur = n end
     imgui.SameLine()
     if imgui.Button('Next untranslated') then
-        local nx = M.nextUntranslated(script, count, v.cur)
+        local nx = M.nextWithStatus(script, count, v.cur, tdb.status.untranslated)
         if nx then v.cur = nx else v.message = 'Every string of this script is translated.' end
+    end
+    imgui.SameLine()
+    if imgui.Button('Next draft') then
+        local nx = M.nextWithStatus(script, count, v.cur, tdb.status.draft)
+        if nx then v.cur = nx else v.message = 'No draft in this script.' end
     end
     if v.message then
         imgui.SameLine()

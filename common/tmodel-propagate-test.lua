@@ -151,6 +151,13 @@ r, e = save(A, 2, 'Salut', tdb.status.untranslated)
 eq('untranslated save propagates nothing', e.propagated, nil)
 eq('c line 2 still empty', M.db:get('c', 2), nil)
 
+-- Next string by status, wrapping. Script b: 1 draft, 2 untranslated.
+eq('next draft from 2 wraps to 1', M.nextWithStatus(B, 2, 2, tdb.status.draft), 1)
+eq('next draft from the only draft is itself', M.nextWithStatus(B, 2, 1, tdb.status.draft), 1)
+eq('next untranslated from 1', M.nextWithStatus(B, 2, 1, tdb.status.untranslated), 2)
+eq('no reviewed string', M.nextWithStatus(B, 2, 1, tdb.status.reviewed), nil)
+eq('no row counts as untranslated', M.nextWithStatus(C, 2, 1, tdb.status.untranslated), 2)
+
 M.db:close()
 os.remove(path)
 print(string.format('summary: %d passed, %d failed', pass, fail))

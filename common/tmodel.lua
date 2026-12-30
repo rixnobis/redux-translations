@@ -398,14 +398,16 @@ function T.install(M, game)
         return 'error', r
     end
 
-    -- First string after `from` (wrapping) with no live translation.
-    function M.nextUntranslated(script, count, from)
+    -- First string after `from` with this status, wrapping around and ending
+    -- on `from` itself. A string with no live row is untranslated.
+    function M.nextWithStatus(script, count, from, status)
         local first, key = game.first(script), game.key(script)
         local n = count - first + 1
         for k = 1, n do
             local i = (from - first + k) % n + first
             local row = M.db:get(key, i)
-            if not row or row.deletedAt or row.status == tdb.status.untranslated then return i end
+            local st = row and not row.deletedAt and row.status or tdb.status.untranslated
+            if st == status then return i end
         end
         return nil
     end

@@ -26,7 +26,7 @@ A game supplies its text format and its drawing; these supply the rest.
   language. The game passes its save checks, its language letters and its
   glyph check to `tdb.open`.
 - `tmodel.lua` is what the editor views do with the database: load a string
-  for editing, save it, count by status, find the next untranslated string,
+  for editing, save it, count by status, find the next untranslated or draft string,
   list the history, and load, save and revert glyphs. `install(M, game)`
   takes the game's text codec, textbox geometry and glyph format. When the
   game lists the strings sharing an original text, a save also fills those

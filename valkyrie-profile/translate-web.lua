@@ -12,7 +12,7 @@
 -- edit the database. Run it on localhost only.
 --
 -- Routes are in the query string, since a Lua handler only matches its exact
--- name: ?p=list[&q=filter][&todo=1][&sort=room|left|done|total], ?p=edit&path=...&i=N,
+-- name: ?p=list[&q=filter][&todo=1][&draft=1][&sort=room|left|draft|done|total], ?p=edit&path=...&i=N,
 -- ?p=search&words=..., and POSTs to ?p=save and
 -- ?p=preview (application/x-www-form-urlencoded).
 
@@ -126,8 +126,9 @@ end
 
 -- The recap: what is left per room script, the lines every room shares, and
 -- the whole disc. Query: q filters on the path, todo=1 keeps rooms with
--- untranslated lines, sort = room | left | done | total.
-local function listPage(q, todo, sort)
+-- untranslated lines, draft=1 those with drafts, sort = room | left | draft |
+-- done | total.
+local function listPage(q, todo, draft, sort)
     local idx, err = W.index()
     if not idx then return html('200 OK', 'Error', { H.p { class = 'red', err } }) end
     local db, dberr = ensureDb()
@@ -139,6 +140,7 @@ local function listPage(q, todo, sort)
     local order = {
         room = function(a, b) return a.path < b.path end,
         left = function(a, b) if a[0] ~= b[0] then return a[0] > b[0] end return a.path < b.path end,
+        draft = function(a, b) if a[1] ~= b[1] then return a[1] > b[1] end return a.path < b.path end,
         done = function(a, b) if done(a) ~= done(b) then return done(a) < done(b) end return a.path < b.path end,
         total = function(a, b) if a.total ~= b.total then return a.total > b.total end return a.path < b.path end,
     }
@@ -147,6 +149,7 @@ local function listPage(q, todo, sort)
         local params = { { 'p', 'list' } }
         if q and q ~= '' then params[#params + 1] = { 'q', q } end
         if todo then params[#params + 1] = { 'todo', '1' } end
+        if draft then params[#params + 1] = { 'draft', '1' } end
         params[#params + 1] = { 'sort', sort }
         for _, kv in ipairs(extra or {}) do
             for k, p in ipairs(params) do if p[1] == kv[1] then table.remove(params, k) break end end
@@ -159,14 +162,18 @@ local function listPage(q, todo, sort)
     end
     local rows = {}
     for _, r in ipairs(recap.rooms) do
-        local keep = (not q or q == '' or r.path:lower():find(q:lower(), 1, true)) and (not todo or r[0] > 0)
+        local keep = (not q or q == '' or r.path:lower():find(q:lower(), 1, true)) and (not todo or r[0] > 0) and
+            (not draft or r[1] > 0)
         if keep then
             local room = r.path:match('/(%d+)%.arm/') or r.path
             rows[#rows + 1] = H.tr {
-                H.td { H.a { href = link { { 'p', 'edit' }, { 'path', r.path }, { 'i', r.todo or idx.byPath[r.path].extra.first } },
-                    room }, r.paths > 1 and H.span { class = 'dim', string.format(' (+%d)', r.paths - 1) } or false },
+                H.td { H.a { href = link { { 'p', 'edit' }, { 'path', r.path },
+                    { 'i', draft and r.draft or r.todo or idx.byPath[r.path].extra.first } }, room }, r.paths > 1 and H.span { class = 'dim', string.format(' (+%d)', r.paths - 1) } or false },
                 H.td { H.span { class = 'dim', r.path } }, H.td(r.discs or ''),
-                H.td(tostring(r.total)), H.td(tostring(r[0])), H.td(tostring(r[1])), H.td(tostring(r[2])),
+                H.td(tostring(r.total)), H.td(tostring(r[0])),
+                H.td { r.draft and H.a { href = link { { 'p', 'edit' }, { 'path', r.path }, { 'i', r.draft } }, tostring(r[1]) } or
+                    tostring(r[1]) },
+                H.td(tostring(r[2])),
                 H.td { bar(r, r.total) }, H.td(pct(r, r.total)),
             }
         end
@@ -204,12 +211,14 @@ local function listPage(q, todo, sort)
             H.input { type = 'hidden', name = 'sort', value = sort },
             H.input { type = 'text', name = 'q', value = q or '', placeholder = 'room number, e.g. 3613' }, ' ',
             H.label { H.input { type = 'checkbox', name = 'todo', value = '1', checked = todo and true or nil },
-                ' only rooms with untranslated lines' },
+                ' only rooms with untranslated lines' }, ' ',
+            H.label { H.input { type = 'checkbox', name = 'draft', value = '1', checked = draft and true or nil },
+                ' only rooms with drafts' },
             ' ', H.input { type = 'submit', value = 'Filter' },
         },
         H.p(string.format('%d of %d room scripts (%d paths; rooms sharing a script are one row)', #rows, #recap.rooms, #idx.list)),
         H.table { class = 'list',
-            H.tr { th('Room', 'room'), H.th 'Script', H.th 'Discs', th('Lines', 'total'), th('Untranslated', 'left'), H.th 'Draft',
+            H.tr { th('Room', 'room'), H.th 'Script', H.th 'Discs', th('Lines', 'total'), th('Untranslated', 'left'), th('Draft', 'draft'),
                 H.th 'Reviewed', th('Progress', 'done'), H.th '' },
             rows },
     })
@@ -273,7 +282,8 @@ local function editPage(path, i, e, message, conflict)
     e = e or M.loadEdit(extra, i, lookup)
 
     local c = M.counts(extra, #ptrs)
-    local nx = M.nextUntranslated(extra, #ptrs, i)
+    local nx = M.nextWithStatus(extra, #ptrs, i, VP.tdb.status.untranslated)
+    local nd = M.nextWithStatus(extra, #ptrs, i, VP.tdb.status.draft)
     local function at(n) return link { { 'p', 'edit' }, { 'path', path }, { 'i', n } } end
     local nav = H.p {
         string.format('Script %s: %d strings, %d untranslated, %d draft, %d reviewed. ', extra.key,
@@ -281,7 +291,10 @@ local function editPage(path, i, e, message, conflict)
         i > extra.first and H.a { href = at(i - 1), '< previous' } or '< previous', ' | ',
         string.format('pointer %d of %d', i, #ptrs), ' | ',
         i < #ptrs and H.a { href = at(i + 1), 'next >' } or 'next >', ' | ',
-        nx and H.a { href = at(nx), 'next untranslated' } or 'every string is translated',
+        nx and H.a { href = at(nx), 'next untranslated' } or 'every string is translated', ' | ',
+        nd and nd ~= i and H.a { href = at(nd), 'next draft' } or
+            nd and 'no other draft here' or 'no draft here', ' | ',
+        H.a { href = link { { 'p', 'list' }, { 'draft', '1' } }, 'rooms with drafts' },
     }
 
     local tokens, perr2, ppos = M.parse(extra, e)
@@ -469,7 +482,7 @@ function W.handle(request)
     local p = q.p or 'list'
     local form = request.method == 'POST' and parseForm(request.body) or {}
     if p == 'search' then return searchPage(q.words) end
-    if p == 'list' then return listPage(q.q, q.todo == '1', q.sort) end
+    if p == 'list' then return listPage(q.q, q.todo == '1', q.draft == '1', q.sort) end
     if p == 'edit' then
         local msg = q.saved and { class = 'green', text = 'Saved as version ' .. q.saved } or nil
         if msg and q.filled then
