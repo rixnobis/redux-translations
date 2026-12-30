@@ -57,8 +57,14 @@ end
 local origEntries = {}
 for k, e in pairs(VP.globals.index.entries) do origEntries[k] = { lba = e.lba, size = e.size } end
 
--- A rebuilt file stays in the space of the original, or goes past it.
-local function placed(e, o) return e and (e.lba == o.lba and e.size <= o.size or e.lba >= o.lba + o.size) end
+-- A rebuilt file has its own place: no other file of the disc's index is in it.
+local function placed(e)
+    if not e then return false end
+    for _, other in pairs(VP.globals.index.entries) do
+        if other ~= e and other.lba < e.lba + e.size and e.lba < other.lba + other.size then return false end
+    end
+    return true
+end
 
 -- The translated line, found the way the editor shows it.
 local function findViewer()
@@ -119,7 +125,7 @@ VP.globals.index.entries = {}
 VP.globals.isos = { US = { CD1 = { iso = fr } }, JP = {} }
 readIndex()
 local e = VP.globals.index.entries[ROOM]
-check(placed(e, roomEntry), 'room ' .. ROOM .. ' is in its own space or after it (LBA ' .. tostring(e and e.lba) .. ')')
+check(placed(e), 'room ' .. ROOM .. ' shares its sectors with no other file (LBA ' .. tostring(e and e.lba) .. ')')
 local same, total = 0, 0
 for k, o in pairs(origEntries) do
     if k ~= ROOM then
@@ -183,7 +189,7 @@ if menu and menu.ips and menu.tim then
     readIndex()
     local new1, e1 = plainOf(md, 1)
     local new7, e7 = plainOf(md, 7)
-    check(placed(e1, origEntries[1]) and placed(e7, origEntries[7]), 'both menu files are in their own space or after it')
+    check(placed(e1) and placed(e7), 'both menu files share their sectors with no other file')
     check(#new1 == #orig1, 'index 1 keeps its length (' .. #new1 .. ')')
     -- Bytes the IPS file holds, read off it independently of build.ips.
     local function at(d, off, hex) return d:sub(off + 1, off + #hex / 2):gsub('.', function(c) return string.format('%02x', c:byte()) end) == hex end

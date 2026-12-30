@@ -56,8 +56,14 @@ check(ok == true and n == 0 and #lines == 0, 'identity build rebuilt nothing')
 local origEntries = {}
 for k, e in pairs(VP.globals.index.entries) do origEntries[k] = { lba = e.lba, size = e.size } end
 
--- A rebuilt file stays in the space of the original, or goes past it.
-local function placed(e, o) return e and (e.lba == o.lba and e.size <= o.size or e.lba >= o.lba + o.size) end
+-- A rebuilt file has its own place: no other file of the disc's index is in it.
+local function placed(e)
+    if not e then return false end
+    for _, other in pairs(VP.globals.index.entries) do
+        if other ~= e and other.lba < e.lba + e.size and e.lba < other.lba + other.size then return false end
+    end
+    return true
+end
 
 local hasTranslate
 local function find()
@@ -124,7 +130,7 @@ VP.globals.index.entries = {}
 VP.globals.isos = { US = { CD1 = { iso = fr } }, JP = {} }
 readIndex()
 local e = VP.globals.index.entries[INDEX]
-check(placed(e, origEntries[INDEX]), 'index ' .. INDEX .. ' is in its own space or after it')
+check(placed(e), 'index ' .. INDEX .. ' shares its sectors with no other file')
 local same, total = 0, 0
 for k, o in pairs(origEntries) do
     if not rebuilt[k] then
