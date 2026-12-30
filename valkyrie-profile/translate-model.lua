@@ -30,12 +30,17 @@ end
 M.connectionFile = M.connectionFile or ((os.getenv('HOME') or '.') .. '/.config/pcsx-redux/vp-tdb-server.txt')
 M.cacheFile = M.cacheFile or ((os.getenv('HOME') or '.') .. '/.config/pcsx-redux/vp-tdb-cache')
 
+-- A 16x16 box at 16,16 is the placeholder rooms pass for messages the field
+-- executable opens with its own geometry (room.lua, nativeWindows).
+function M.placeholderBox(tb) return tb and tb.x == 16 and tb.y == 16 and tb.width == 16 and tb.height == 16 end
+
 -- The <window .../> line glyphs.windowGeometry reads, for a textbox as
 -- extractTextboxes found it, with the row's overrides applied.
 function M.windowHead(tb, row)
     if not tb then return nil end
     local over = row and (row.boxX or row.boxY or row.boxW or row.boxH)
     if not over then
+        if M.placeholderBox(tb) then return nil end
         if tb.typ == 'fixed' then return '<window type="fixed"/>' end
         if tb.typ == 'auto' then return '<window type="auto"/>' end
     end
@@ -54,7 +59,7 @@ end
 function M.originalBox(tb)
     if not tb then return {} end
     if tb.typ == 'fixed' then return { x = 64, y = 32, width = 192, height = 14 } end
-    if tb.x == 16 and tb.y == 16 and tb.width == 16 and tb.height == 16 then return {} end
+    if M.placeholderBox(tb) then return {} end
     return { x = tonumber(tb.x), y = tonumber(tb.y), width = tonumber(tb.width), height = tonumber(tb.height) }
 end
 
@@ -88,7 +93,8 @@ function M.originalPreview(ptrText, extra, i, lookup)
     local tb = extra.textboxes[i]
     local ob = M.originalBox(tb)
     local pages = VP.glyphs.pagesFromTokens(extra.tokens[i], lookup, extra.style)
-    return VP.glyphs.parse(ptrText), VP.glyphs.scrollPages((VP.glyphs.wrapPages(pages, ob.width)), ob.height)
+    local window = not M.placeholderBox(tb) and VP.glyphs.parse(ptrText) or nil
+    return window, VP.glyphs.scrollPages((VP.glyphs.wrapPages(pages, ob.width)), ob.height)
 end
 
 -- The translation in its (possibly overridden) box: window, pages (wrapped,
@@ -100,6 +106,12 @@ function M.translationPreview(extra, i, e, tokens, lookup)
     local window = head and VP.glyphs.windowGeometry(head) or nil
     local box = VP.tdb.effectiveBox(row or {}, M.originalBox(tb))
     local problems, notes, wrapped = VP.tdb.fitProblems(tokens, box, lookup, M.charset())
+    local unknown = not box.width and not box.height and 'size' or not box.width and 'width' or
+        not box.height and 'height'
+    if unknown then
+        notes[#notes + 1] = string.format('The game sets the %s of this box itself and it is not known here, so it is not checked.',
+            unknown)
+    end
     return window, VP.glyphs.scrollPages(wrapped, box.height), problems, notes
 end
 

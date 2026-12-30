@@ -316,8 +316,13 @@ local function editPage(path, i, e, message, conflict)
             VP.tdb.statusNames[s], ' ',
         }
     end
+    -- A size the game sets itself is blank, not 0.
+    local ob = M.originalBox(extra.textboxes[i])
+    local known = { boxX = ob.x, boxY = ob.y, boxW = ob.width, boxH = ob.height }
     local function boxField(label, name)
-        return H.label { ' ', label, ' ', H.input { type = 'number', name = name, value = e[name], min = 0, size = 5 } }
+        local value = (e.override or known[name]) and e[name] or ''
+        return H.label { ' ', label, ' ', H.input { type = 'number', name = name, value = value, min = 0, size = 5,
+            placeholder = '?' } }
     end
 
     local target, source = M.languages()
@@ -442,6 +447,9 @@ local function save(form)
     for _, k in ipairs({ 'boxX', 'boxY', 'boxW', 'boxH' }) do e[k] = math.max(0, tonumber(form[k]) or e[k]) end
     local expected = tonumber(form.base) or 0
     e.base = expected
+    if e.override and (e.boxW == 0 or e.boxH == 0) then
+        return editPage(path, i, e, { class = 'red', text = 'Not saved: an overridden box needs a width and a height.' })
+    end
     local tokens, perr = M.parse(extra, e)
     if not tokens then return editPage(path, i, e, { class = 'red', text = 'Not saved: ' .. perr }) end
     local result, r = M.save(extra, i, e, tokens, expected, room.lookup)
