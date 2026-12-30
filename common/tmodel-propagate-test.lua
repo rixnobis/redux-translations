@@ -117,6 +117,17 @@ eq('b not rewritten', M.db:get('b', 1).version, vB)
 eq('b keeps its own status', M.db:get('b', 1).status, tdb.status.reviewed)
 eq('counted as already there', e.propagated.already, 2)
 
+-- Reviewing a line reviews the drafts that hold the same text, in one save.
+eq('b back to draft', (save(B, 1, 'Combat !!', tdb.status.draft, false)), 'saved')
+local vC = M.db:get('c', 1).version
+r, e = save(A, 1, 'Combat !!', tdb.status.reviewed)
+eq('b reviewed with a', M.db:get('b', 1).status, tdb.status.reviewed)
+eq('b text unchanged', text(B, 1), 'Combat !!')
+eq('c refused reviewed and was not rewritten', M.db:get('c', 1).version, vC)
+eq('review: one written', e.propagated.written, 1)
+eq('review: one already there', e.propagated.already, 1)
+eq('review: none refused', e.propagated.refused, 0)
+
 -- A line that moved on between the occurrence read and the write is skipped.
 -- The second read of b:1 in the save is propagate's (the first is M.occurrences').
 local realGet, reads = M.db.get, 0
