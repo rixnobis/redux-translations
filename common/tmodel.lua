@@ -321,17 +321,19 @@ function T.install(M, game)
     -- tokens the saved string held, so lines that followed it follow it
     -- again). Each target keeps its own box override and note. A status the
     -- target's box refuses (a reviewed line that does not fit) is saved as
-    -- draft. A target that already holds `tokens` is left alone, status
-    -- included: each line keeps its own status. Returns counts: written,
-    -- already, changed (moved on meanwhile, skipped), refused.
+    -- draft. A target that already holds `tokens` only ever goes from draft to
+    -- reviewed, when the saved line is reviewed and the target's box takes it.
+    -- Returns counts: written, already, changed (moved on meanwhile, skipped),
+    -- refused.
     local function propagate(targets, e, tokens, previous)
         local n = { written = 0, changed = 0, refused = 0, already = 0 }
         for _, t in ipairs(targets) do
             local cur = M.db:get(t.key, t.i)
             local still = not translated(cur) or (previous and same(cur.tokens, previous))
-            if translated(cur) and same(cur.tokens, tokens) then
+            local holds = translated(cur) and same(cur.tokens, tokens)
+            if holds and not (e.status == tdb.status.reviewed and cur.status == tdb.status.draft) then
                 n.already = n.already + 1
-            elseif not still then
+            elseif not holds and not still then
                 n.changed = n.changed + 1
             else
                 local author = e.author or M.author
@@ -346,7 +348,7 @@ function T.install(M, game)
                 local expected = cur and cur.version or 0
                 local context = game.saveContext(t.script, t.i, t.lookup)
                 local ok = M.db:put(row, expected, context)
-                if ok == nil and row.status ~= tdb.status.draft then
+                if ok == nil and row.status ~= tdb.status.draft and not holds then
                     row.status = tdb.status.draft
                     ok = M.db:put(row, expected, context)
                 end
@@ -354,6 +356,8 @@ function T.install(M, game)
                     n.written = n.written + 1
                 elseif ok == false then
                     n.changed = n.changed + 1
+                elseif holds then
+                    n.already = n.already + 1
                 else
                     n.refused = n.refused + 1
                 end
