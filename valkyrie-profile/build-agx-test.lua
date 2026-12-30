@@ -13,6 +13,7 @@
 
 local here = debug.getinfo(1, 'S').source:match('^@(.*/)') or './'
 Support.extra.dofile(here .. 'browser.lua')
+local placed = Support.extra.dofile(here .. 'placed-test.lua')
 
 local INDEX = 1500
 local SHARED = 1501 -- carries the same battle menu script
@@ -153,7 +154,7 @@ local origFont = tostring(v.fontFile:readAt(v.fontFile:size(), 0))
 local o = VP.preview.parseSimple(origScript)
 local function readBack(index)
     local e = VP.globals.index.entries[index]
-    check(e and e.lba > origEntries[index].lba, 'index ' .. index .. ' moved past the original data')
+    check(placed(e), 'index ' .. index .. ' shares its sectors with no other file')
     if not e then return end
     local data = tostring(fr:open(e.lba, e.size * 2048, 'M2_FORM1'):read(e.size * 2048))
     local function u32(o) local a, b, c, d = data:byte(o + 1, o + 4) return a + 256 * b + 65536 * c + 16777216 * d end

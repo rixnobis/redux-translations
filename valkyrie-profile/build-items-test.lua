@@ -13,6 +13,7 @@
 
 local here = debug.getinfo(1, 'S').source:match('^@(.*/)') or './'
 Support.extra.dofile(here .. 'browser.lua')
+local placed = Support.extra.dofile(here .. 'placed-test.lua')
 
 local INDEX = 1806
 local outDir = assert(os.getenv('VP_OUT'), 'set VP_OUT to an output directory')
@@ -121,7 +122,7 @@ VP.globals.index.entries = {}
 VP.globals.isos = { US = { CD1 = { iso = fr } }, JP = {} }
 readIndex()
 local e = VP.globals.index.entries[INDEX]
-check(e and e.lba > origEntries[INDEX].lba, 'index ' .. INDEX .. ' moved past the original data')
+check(placed(e), 'index ' .. INDEX .. ' shares its sectors with no other file')
 local same, total = 0, 0
 for k, o in pairs(origEntries) do
     if not rebuilt[k] then

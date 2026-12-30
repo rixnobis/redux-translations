@@ -1,12 +1,15 @@
 -- Writes a translated Valkyrie Profile disc through PCSX.isoBuilder.
 --
--- The original layout is kept sector for sector. Only two things change: a
--- room archive whose script or font the translation database changes is
--- rebuilt and written after the end of VALKYRIE.BIN, and its index entry is
--- pointed there; the same goes for the title menu's two files (indexes 1 and
--- 7) when the menu files are present, see build.menuFiles. Everything else
--- is copied, so the disc's own files keep the positions they had on the
--- retail disc.
+-- The original layout is kept for every file that does not change. A room
+-- archive whose script or font the translation database changes is rebuilt,
+-- and so are the title menu's two files (indexes 1 and 7) when the menu files
+-- are present, see build.menuFiles. The rebuilt files go in the space their
+-- originals leave, and after the end of VALKYRIE.BIN when that is full; their
+-- index entries are pointed there. A line every room carries rebuilds all
+-- 1118 rooms, a third of the disc, so writing them all at the end would not
+-- fit on a disc. Given USA disc 2 as well (options.disc2), the files only that
+-- one has go after the rest, and the game is patched to stop asking for it:
+-- one image, over 74 minutes long, with the whole game.
 --
 --   local ok, err = VP.build.disc(PCSX.getCurrentIso(), db, out)
 --
@@ -279,14 +282,91 @@ local function setEntry(index, i, lba, size)
 end
 
 
--- Builds the disc. Returns true and the number of rooms rebuilt, or nil and
--- an error. report (optional) is called with one line per rebuilt room and
--- per menu file. options.menu overrides build.menuFiles() ({ips=, tim=}, or
--- false for no menu change).
+-- Gives each rebuilt file ({ i, data }) its lba and size: the first space
+-- among those the originals leave that holds it, in index order, or the next
+-- sectors from binEnd on. Neighbouring originals make one space. Returns the
+-- files and the first sector after them.
+local function place(files, entries, binEnd)
+    local spaces = {}
+    for _, f in ipairs(files) do spaces[#spaces + 1] = { lba = entries[f.i].lba, size = entries[f.i].size } end
+    table.sort(spaces, function(a, b) return a.lba < b.lba end)
+    local merged = {}
+    for _, s in ipairs(spaces) do
+        local last = merged[#merged]
+        if last and s.lba == last.lba + last.size then
+            last.size = last.size + s.size
+        else
+            merged[#merged + 1] = s
+        end
+    end
+    local placed, next = {}, binEnd
+    for _, f in ipairs(files) do
+        f.size = sectors(#f.data)
+        for _, s in ipairs(merged) do
+            if s.size >= f.size then
+                f.lba = s.lba
+                s.lba, s.size = s.lba + f.size, s.size - f.size
+                break
+            end
+        end
+        if not f.lba then f.lba, next = next, next + f.size end
+        placed[#placed + 1] = f
+    end
+    return placed, next
+end
+
+-- With both discs in one image there is no disc to change: the wait for the
+-- lid to open and close returns at once, and the wait for the drive to be
+-- ready no longer needs the motor to spin down first. Address, retail word,
+-- new word, in SLUS_011.56.
+build.noDiscChange = {
+    { 0x80011f8c, 0x1040fff9, 0 },
+    { 0x80011fa0, 0x1040fffc, 0 },
+    { 0x80011fb4, 0x1440fff8, 0x00001021 },
+    { 0x80012020, 0x1040fff1, 0 },
+}
+
+-- A PS-X EXE (a string) with a list of { address, old word, new word } applied.
+function build.patchExe(exe, patches)
+    local base = u32(exe, 0x18)
+    for _, p in ipairs(patches) do
+        local off = p[1] - base + 0x800
+        if u32(exe, off) ~= p[2] then error(string.format('the executable holds %08x at %08x, not %08x', u32(exe, off), p[1], p[2])) end
+        exe = exe:sub(1, off) .. w32(p[3]) .. exe:sub(off + 5)
+    end
+    return exe
+end
+
+-- The files USA disc 2 has and entries (disc 1's index) lacks, in index order:
+-- { i, lba, size }.
+local function onlyOnDisc2(disc2, entries)
+    VP.globals.index.entries = {}
+    VP.globals.isos = { US = { CD2 = { iso = disc2 } }, JP = {} }
+    readIndex()
+    local files = {}
+    for i = 1, VP.constants.indexCount - 1 do
+        local e = VP.globals.index.entries[i]
+        if e and e.size > 0 and not (entries[i] and entries[i].size > 0) then
+            files[#files + 1] = { i = i, lba = e.lba, size = e.size }
+        end
+    end
+    return files
+end
+
+-- Builds the disc. Returns true, the number of rooms rebuilt and a line on the
+-- size of the image, or nil and an error. report (optional) is called with one
+-- line per rebuilt room and per menu file. options.menu overrides
+-- build.menuFiles() ({ips=, tim=}, or false for no menu change);
+-- options.disc2 is USA disc 2 (PCSX.openIso), for one image of both discs.
 function build.disc(iso, db, out, report, options)
     report = report or function() end
     local disc = VP.vfs.identify(iso)
     if not disc or disc.region ~= 'US' or disc.disc ~= 1 then return nil, 'not Valkyrie Profile USA disc 1' end
+    local disc2 = options and options.disc2
+    if disc2 then
+        local d = VP.vfs.identify(disc2)
+        if not d or d.region ~= 'US' or d.disc ~= 2 then return nil, 'the second disc is not Valkyrie Profile USA disc 2' end
+    end
     local reader = iso:createReader()
     local binFile = reader:open('VALKYRIE.BIN;1')
     if binFile:failed() then return nil, 'no VALKYRIE.BIN on this disc' end
@@ -300,7 +380,7 @@ function build.disc(iso, db, out, report, options)
     local index = tostring(iso:open(150, INDEX_SECTORS * SECTOR, 'M2_FORM1'):read(INDEX_SECTORS * SECTOR))
 
     -- Rooms whose archive the database changes, in index order.
-    local appended, next = {}, binEnd
+    local rebuilt = {}
     for i = 1, VP.constants.indexCount - 1 do
         local entry = VP.globals.index.entries[i]
         local info = VP.globals.filemap[i]
@@ -312,18 +392,15 @@ function build.disc(iso, db, out, report, options)
             local okR, bytes, problems = pcall(rebuild, file, db)
             if not okR then return nil, string.format('%s %d: %s', kind == 'arm' and 'room' or kind, i, tostring(bytes)) end
             if bytes then
-                local n = sectors(#bytes)
-                index = setEntry(index, i, next, n)
-                appended[#appended + 1] = { lba = next, data = bytes, name = kind ~= 'arm' and string.format('%s%04d', kind == 'sarc' and 'SARC' or 'AGX', i) or nil }
-                report(string.format('%s %d: %d -> %d sectors at LBA %d, %d fit problem(s)', kind == 'arm' and 'room' or kind, i, entry.size, n, next, #problems))
-                next = next + n
+                rebuilt[#rebuilt + 1] = { i = i, data = bytes, what = (kind == 'arm' and 'room' or kind) .. ' ' .. i,
+                    note = string.format(', %d fit problem(s)', #problems) }
             end
         end
     end
 
-    local roomCount = #appended
+    local roomCount = #rebuilt
     -- The title menu, when the menu files are at hand: index 1 patched and
-    -- index 7 replaced, each re-encoded as SLZ2 and appended like a room.
+    -- index 7 replaced, each re-encoded as SLZ2 and placed like a room.
     local menu = options and options.menu
     if menu == nil then menu = build.menuFiles() end
     if menu then
@@ -333,14 +410,35 @@ function build.disc(iso, db, out, report, options)
             local file = tostring(iso:open(entry.lba, entry.size * SECTOR, 'M2_FORM1'):read(entry.size * SECTOR))
             local plain, records = singleChunk(file), 0
             if kind == 'ips' then plain, records = build.ips(plain, menu.ips) else plain = menu.tim end
-            local bytes = build.reslz(file, { plain })
-            local n = sectors(#bytes)
-            index = setEntry(index, i, next, n)
-            appended[#appended + 1] = { lba = next, data = bytes, name = string.format('MENU%04d', i) }
-            report(string.format('menu file %d (%s): %d -> %d sectors at LBA %d', i, kind == 'ips' and records .. ' IPS record(s)' or 'replacement texture', entry.size, n, next))
-            next = next + n
+            rebuilt[#rebuilt + 1] = { i = i, data = build.reslz(file, { plain }),
+                what = string.format('menu file %d (%s)', i, kind == 'ips' and records .. ' IPS record(s)' or 'replacement texture'), note = '' }
         end
     end
+
+    local placed, next = place(rebuilt, VP.globals.index.entries, binEnd)
+    for _, f in ipairs(rebuilt) do
+        index = setEntry(index, f.i, f.lba, f.size)
+        report(string.format('%s: %d -> %d sectors at LBA %d%s', f.what, VP.globals.index.entries[f.i].size, f.size, f.lba, f.note))
+    end
+    local summary = string.format('%d file(s) rebuilt, %d sector(s) after the original data', #rebuilt, next - binEnd)
+
+    -- Disc 2 is read after everything else: its index replaces disc 1's.
+    if disc2 then
+        local entries, isos = VP.globals.index.entries, VP.globals.isos
+        local okF, files = pcall(onlyOnDisc2, disc2, entries)
+        VP.globals.index.entries, VP.globals.isos = entries, isos
+        if not okF then return nil, 'disc 2: ' .. tostring(files) end
+        local first = next
+        for _, f in ipairs(files) do
+            index = setEntry(index, f.i, next, f.size)
+            placed[#placed + 1] = { lba = next, size = f.size, file = disc2:open(f.lba, f.size * SECTOR, 'M2_FORM1') }
+            next = next + f.size
+        end
+        summary = summary .. string.format('; disc 2: %d files, %d sectors', #files, next - first)
+    end
+    local length = next + TAIL_PAD
+    summary = summary .. string.format('; image: %d sectors, %d:%02d%s', length, math.floor(length / 4500), math.floor(length / 75) % 60,
+        length > 360000 and ', too long for an 80-minute disc' or length > 333000 and ', needs an 80-minute disc' or '')
 
     local builder = PCSX.isoBuilder(out)
     if builder:failed() then return nil, 'cannot write the output file' end
@@ -371,27 +469,41 @@ function build.disc(iso, db, out, report, options)
     end
     local root = builder:createRoot(1)
     for _, name in ipairs({ 'SYSTEM.CNF', disc.exe }) do
-        dated(builder:createFile(root, name, reader:open(name .. ';1')), name)
+        local file = reader:open(name .. ';1')
+        if disc2 and name == disc.exe then
+            file = build.bufferOf(build.patchExe(tostring(file:read(file:size())), build.noDiscChange))
+        end
+        dated(builder:createFile(root, name, file), name)
     end
     -- VALKYRIE.BIN itself holds the index; its declared size covers the copied
     -- data area and the rebuilt rooms after it.
     local bin = dated(builder:createFile(root, 'VALKYRIE.BIN', build.bufferOf(index)), 'VALKYRIE.BIN')
     bin:setAnchorLBA(150)
     bin:setDeclaredSize((next - 150) * SECTOR)
-    local rest = builder:createFile(root, 'DATA', iso:open(150 + INDEX_SECTORS, (binEnd - 150 - INDEX_SECTORS) * SECTOR, 'M2_FORM1'))
-    rest:setAnchorLBA(150 + INDEX_SECTORS)
-    rest:setSkip(true)
-    for k, a in ipairs(appended) do
-        local node = builder:createFile(root, a.name or string.format('ROOM%04d', k), build.bufferOf(a.data))
-        node:setAnchorLBA(a.lba)
+    local function at(lba, name, file)
+        local node = builder:createFile(root, name, file)
+        node:setAnchorLBA(lba)
         node:setSkip(true)
     end
+    -- The original data, around the files written over it.
+    table.sort(placed, function(a, b) return a.lba < b.lba end)
+    local from = 150 + INDEX_SECTORS
+    local function original(upTo)
+        upTo = math.min(upTo, binEnd)
+        if upTo > from then at(from, string.format('D%06d', from), iso:open(from, (upTo - from) * SECTOR, 'M2_FORM1')) end
+    end
+    for _, f in ipairs(placed) do
+        original(f.lba)
+        at(f.lba, string.format('F%06d', f.lba), f.file or build.bufferOf(f.data))
+        from = f.lba + f.size
+    end
+    original(binEnd)
     local err = builder:close()
     if builder:failed() or (err and err ~= '') then return nil, err or 'build failed' end
     -- Landing zone past the end of the volume for the drive's seeks.
     local blank = string.rep('\0', SECTOR)
     for _ = 1, TAIL_PAD do builder:writeSector(blank) end
-    return true, roomCount
+    return true, roomCount, summary
 end
 
 -- Writes path (a .bin) and a .cue beside it. Returns a line saying what was
@@ -399,7 +511,7 @@ end
 function build.write(iso, db, path, report, options)
     local out = Support.File.open(path, 'TRUNCATE')
     if out:failed() then return nil, 'cannot write ' .. path end
-    local okD, ok, n = pcall(build.disc, iso, db, out, report, options)
+    local okD, ok, n, summary = pcall(build.disc, iso, db, out, report, options)
     out:close()
     if not okD then ok, n = nil, ok end
     if not ok then return nil, 'build failed: ' .. tostring(n) end
@@ -409,5 +521,5 @@ function build.write(iso, db, path, report, options)
     if not cue then return nil, 'cannot write ' .. cuePath end
     cue:write('FILE "' .. name .. '" BINARY\r\n  TRACK 01 MODE2/2352\r\n    INDEX 01 00:00:00\r\n')
     cue:close()
-    return string.format('wrote %s and %s, %d room(s) rebuilt', path, cuePath, n), n
+    return string.format('wrote %s and %s, %d room(s) rebuilt; %s', path, cuePath, n, summary), n
 end
