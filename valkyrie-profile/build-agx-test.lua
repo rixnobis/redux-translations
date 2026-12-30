@@ -53,6 +53,9 @@ check(ok == true and n == 0 and #lines == 0, 'identity build rebuilt nothing')
 local origEntries = {}
 for k, e in pairs(VP.globals.index.entries) do origEntries[k] = { lba = e.lba, size = e.size } end
 
+-- A rebuilt file stays in the space of the original, or goes past it.
+local function placed(e, o) return e and (e.lba == o.lba and e.size <= o.size or e.lba >= o.lba + o.size) end
+
 local hasTranslate
 local function find()
     local found
@@ -153,7 +156,7 @@ local origFont = tostring(v.fontFile:readAt(v.fontFile:size(), 0))
 local o = VP.preview.parseSimple(origScript)
 local function readBack(index)
     local e = VP.globals.index.entries[index]
-    check(e and e.lba > origEntries[index].lba, 'index ' .. index .. ' moved past the original data')
+    check(placed(e, origEntries[index]), 'index ' .. index .. ' is in its own space or after it')
     if not e then return end
     local data = tostring(fr:open(e.lba, e.size * 2048, 'M2_FORM1'):read(e.size * 2048))
     local function u32(o) local a, b, c, d = data:byte(o + 1, o + 4) return a + 256 * b + 65536 * c + 16777216 * d end

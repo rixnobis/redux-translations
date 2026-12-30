@@ -1,7 +1,7 @@
 -- Builds two discs from USA disc 1 through VP.build.disc:
 --   identity.bin with an empty database: no room may be rebuilt;
 --   fr.bin with one line of room 3613 translated ("I must hurry!" ->
---   "Je dois me dépêcher !"): exactly that room is rebuilt and appended, and
+--   "Je dois me dépêcher !"): exactly that room is rebuilt and placed, and
 --   its new index entry reads back through readIndex to the rebuilt archive,
 --   whose script decodes to the translation.
 --
@@ -56,6 +56,9 @@ do
 end
 local origEntries = {}
 for k, e in pairs(VP.globals.index.entries) do origEntries[k] = { lba = e.lba, size = e.size } end
+
+-- A rebuilt file stays in the space of the original, or goes past it.
+local function placed(e, o) return e and (e.lba == o.lba and e.size <= o.size or e.lba >= o.lba + o.size) end
 
 -- The translated line, found the way the editor shows it.
 local function findViewer()
@@ -116,7 +119,7 @@ VP.globals.index.entries = {}
 VP.globals.isos = { US = { CD1 = { iso = fr } }, JP = {} }
 readIndex()
 local e = VP.globals.index.entries[ROOM]
-check(e and e.lba > roomEntry.lba, 'room ' .. ROOM .. ' moved past the original data (LBA ' .. tostring(e and e.lba) .. ')')
+check(placed(e, roomEntry), 'room ' .. ROOM .. ' is in its own space or after it (LBA ' .. tostring(e and e.lba) .. ')')
 local same, total = 0, 0
 for k, o in pairs(origEntries) do
     if k ~= ROOM then
@@ -180,7 +183,7 @@ if menu and menu.ips and menu.tim then
     readIndex()
     local new1, e1 = plainOf(md, 1)
     local new7, e7 = plainOf(md, 7)
-    check(e1.lba > origEntries[1].lba and e7.lba > origEntries[7].lba, 'both menu files moved past the original data')
+    check(placed(e1, origEntries[1]) and placed(e7, origEntries[7]), 'both menu files are in their own space or after it')
     check(#new1 == #orig1, 'index 1 keeps its length (' .. #new1 .. ')')
     -- Bytes the IPS file holds, read off it independently of build.ips.
     local function at(d, off, hex) return d:sub(off + 1, off + #hex / 2):gsub('.', function(c) return string.format('%02x', c:byte()) end) == hex end

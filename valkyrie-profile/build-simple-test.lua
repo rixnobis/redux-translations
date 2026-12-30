@@ -53,6 +53,9 @@ check(ok == true and n == 0 and #lines == 0, 'identity build rebuilt nothing')
 local origEntries = {}
 for k, e in pairs(VP.globals.index.entries) do origEntries[k] = { lba = e.lba, size = e.size } end
 
+-- A rebuilt file stays in the space of the original, or goes past it.
+local function placed(e, o) return e and (e.lba == o.lba and e.size <= o.size or e.lba >= o.lba + o.size) end
+
 local function find()
     local found
     local function walk(node, depth)
@@ -111,7 +114,7 @@ VP.globals.index.entries = {}
 VP.globals.isos = { US = { CD1 = { iso = fr } }, JP = {} }
 readIndex()
 local e = VP.globals.index.entries[INDEX]
-check(e and e.lba > origEntries[INDEX].lba, 'index ' .. INDEX .. ' moved past the original data')
+check(placed(e, origEntries[INDEX]), 'index ' .. INDEX .. ' is in its own space or after it')
 local same, total = 0, 0
 for k, o in pairs(origEntries) do
     if k ~= INDEX then

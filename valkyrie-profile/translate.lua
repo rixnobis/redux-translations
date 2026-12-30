@@ -60,6 +60,7 @@ local function drawBuildControl()
     if not M.buildPath then
         M.buildPath = (M.path or 'valkyrie-profile.tdb'):gsub('%.[^./\\]*$', '') .. '-translated.bin'
     end
+    M.disc2Path = M.disc2Path or os.getenv('VP_DISC_US2') or ''
     imgui.TextUnformatted('Disc image')
     imgui.SameLine()
     imgui.SetNextItemWidth(400)
@@ -67,14 +68,22 @@ local function drawBuildControl()
     M.buildPath = path
     imgui.SameLine()
     if imgui.Button('Build disc') then
+        local disc2 = M.disc2Path ~= '' and PCSX.openIso(M.disc2Path) or nil
         if not M.buildPath:lower():match('%.bin$') then
             M.buildResult, M.buildError = nil, 'the disc image name has to end in .bin'
+        elseif disc2 and disc2:failed() then
+            M.buildResult, M.buildError = nil, 'cannot open ' .. M.disc2Path
         else
-            M.buildResult, M.buildError = VP.build.write(PCSX.getCurrentIso(), M.db, M.buildPath)
+            M.buildResult, M.buildError = VP.build.write(PCSX.getCurrentIso(), M.db, M.buildPath, nil, { disc2 = disc2 })
         end
     end
     imgui.SameLine()
     imgui.TextUnformatted('Takes a minute or two.')
+    imgui.TextUnformatted('With disc 2 in it')
+    imgui.SameLine()
+    imgui.SetNextItemWidth(400)
+    local _, p2 = imgui.extra.InputTextWithHint('##builddisc2', 'path to the USA disc 2 .cue, or empty for disc 1 alone', M.disc2Path)
+    M.disc2Path = p2
     if M.buildError then colored(RED, M.buildError) end
     if M.buildResult then imgui.TextUnformatted(M.buildResult) end
 end
