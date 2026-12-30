@@ -180,15 +180,14 @@ function tab.draw(M, v, script, count, view)
     local changed, n = imgui.SliderInt('pointer', v.cur, first, count)
     if changed then v.cur = n end
     imgui.SameLine()
-    if imgui.Button('Next untranslated') then
-        local nx = M.nextWithStatus(script, count, v.cur, tdb.status.untranslated)
-        if nx then v.cur = nx else v.message = 'Every string of this script is translated.' end
+    local function jump(label, status, none)
+        if not imgui.Button(label) then return end
+        local nx = M.nextWithStatus(script, count, v.cur, status)
+        v.cur, v.message = nx or v.cur, not nx and none or nil
     end
+    jump('Next untranslated', tdb.status.untranslated, 'Every string of this script is translated.')
     imgui.SameLine()
-    if imgui.Button('Next draft') then
-        local nx = M.nextWithStatus(script, count, v.cur, tdb.status.draft)
-        if nx then v.cur = nx else v.message = 'No draft in this script.' end
-    end
+    jump('Next draft', tdb.status.draft, 'No draft in this script.')
     if v.message then
         imgui.SameLine()
         imgui.TextUnformatted(v.message)
