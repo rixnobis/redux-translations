@@ -247,6 +247,7 @@ function build.carc(file, db)
         local stop = entries[i + 1] and entries[i + 1].offset or #file
         if e.offset < 4 + 4 * n or stop < e.offset or stop > #file then error('carc entry ' .. i .. ' runs past the file') end
         e.data = file:sub(e.offset + 1, stop)
+        if e.tag == 2 and script or e.tag == 1 and font then error('carc entry ' .. i .. ': two scripts or two fonts in a row') end
         if e.tag == 2 then script = e elseif e.tag == 1 then font = e end
         if script and font then
             local text, glyphs, p = translated(singleChunk(script.data), singleChunk(font.data), db, 'secondary')
@@ -262,6 +263,9 @@ function build.carc(file, db)
     if not changed then return nil, problems end
     -- The last entry runs to the end of the file's last sector: keep its chunk only.
     local last = entries[n]
+    if #last.data < 16 or not VP.slz.signatures[u32(last.data, 0)] or u32(last.data, 12) ~= 0 then
+        error('the last carc entry is not one SLZ chunk')
+    end
     last.data = last.data:sub(1, align4(16 + u32(last.data, 4)))
     local head, body, offset = { w32(n) }, {}, 4 + 4 * n
     for i, e in ipairs(entries) do

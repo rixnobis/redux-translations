@@ -67,7 +67,7 @@ end
 -- Boxes of the scripts outside the rooms that are known, by script key. World
 -- map: the dialogue opener (executable 4796, 0x8003d638) fits the box to the
 -- text, up to 256 pixels and three lines. A longer line is cut at the edge, a
--- fourth line scrolls (both seen in game, 2026-12-31).
+-- fourth line scrolls (both seen in game).
 local dialogueBox = { x = 32, y = 24, width = 256, height = 42, cuts = true }
 local simpleBoxes = {
     ['5abe593c1ba3a8f4'] = function(tag) return tag >= 300 and dialogueBox or nil end,

@@ -110,9 +110,15 @@ do
     check(known == 23 and wide == 0, string.format('%d dialogue lines have a box and their original fits it (%d problems)', known, wide))
     local e = M.loadEdit(extra, 114, v.lookup)
     e.text, e.status = 'Freya\n「' .. ('Entends-tu '):rep(8) .. '{pause}', VP.tdb.status.reviewed
+    e.override, e.boxX, e.boxY, e.boxW, e.boxH = true, 0, 0, 600, 42
     local result, message = M.save(extra, 114, e, assert(M.parse(extra, e)), 0, v.lookup)
     check(result == 'error' and tostring(message):find('cuts the rest', 1, true) ~= nil, 'a line too long for it cannot be reviewed (' ..
         tostring(message) .. ')')
+    local function problemsOf(text)
+        return #(select(3, M.translationPreview(extra, 116, {}, assert(M.parse(extra, { text = text })), v.lookup)))
+    end
+    local line = ('mot '):rep(10)
+    check(problemsOf(line .. ('mot '):rep(5)) == 1 and problemsOf(line .. (' '):rep(40)) == 0, 'spaces at the end of a line do not count')
 end
 
 -- What the list says before anything is saved.

@@ -2,7 +2,7 @@
 -- translated, through VP.build.write: the .carc ones (index 4797, the world
 -- map; 4807, the Sacred Phase) and the .script one (2294).
 --   identity: an empty database rebuilds nothing, and a .carc given its own text
---       back is the original byte for byte but for the padding after it;
+--       back has the original script in it (packed again, so not the same bytes);
 --   fr: exactly these three are rebuilt, each new line reads back from the built
 --       disc and every other line and archive entry is unchanged.
 --
@@ -101,6 +101,15 @@ for _, index in ipairs({ 4797, 4807 }) do
 end
 local okH, errH = pcall(VP.build.carc, '\1\0', db)
 check(not okH and tostring(errH):find('shorter than its header', 1, true) ~= nil, 'a cut header is refused')
+local tail = fileOf(iso, original[4797])
+local okL, errL = pcall(function()
+    local self = VP.tdb.open(os.tmpname())
+    local extra = before[4797].extra
+    assert(self:put({ key = extra.key, idx = 1, tokens = extra.tokens[1], status = VP.tdb.status.draft, author = 'test' }, 0))
+    local offset = 0x5c4a0 + 12 -- the last entry's offset to a next chunk
+    return VP.build.carc(tail:sub(1, offset) .. '\16' .. tail:sub(offset + 2), self)
+end)
+check(not okL and tostring(errL):find('not one SLZ chunk', 1, true) ~= nil, 'a last entry of more than one chunk is refused (' .. tostring(errL):match('[^:]*$') .. ')')
 local okT, errT = pcall(VP.build.carc, '\100\0\0\0' .. string.rep('\0', 16), db)
 check(not okT and tostring(errT):find('entry table', 1, true) ~= nil, 'an entry table past the file is refused')
 
