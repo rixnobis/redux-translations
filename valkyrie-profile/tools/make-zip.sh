@@ -15,7 +15,7 @@ menu=$3
 here=$(cd "$(dirname "$0")/.." && pwd)
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-(cd "$here" && ls *.lua | grep -v -e '-test\.lua$' -e '-gen\.lua$' -e '^main\.lua$' -e '^font-database\.lua$') |
+(cd "$here" && ls *.lua | grep -v -e '-test\.lua$' -e '-gen\.lua$' -e '^main\.lua$' -e '^player' -e '^font-database\.lua$') |
     while read -r f; do cp "$here/$f" "$stage/"; done
 cp "$font" "$stage/font-database.lua"
 if [ -n "$menu" ]; then

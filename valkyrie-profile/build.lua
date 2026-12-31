@@ -430,9 +430,12 @@ end
 -- size of the image, or nil and an error. report (optional) is called with one
 -- line per rebuilt room and per menu file. options.menu overrides
 -- build.menuFiles() ({ips=, tim=}, or false for no menu change);
--- options.disc2 is USA disc 2 (PCSX.openIso), for one image of both discs.
+-- options.disc2 is USA disc 2 (PCSX.openIso), for one image of both discs;
+-- options.step is called with the share done, 0 to 1, after each file that was
+-- rebuilt, and once with 1 before the image is written. It can yield.
 function build.disc(iso, db, out, report, options)
     report = report or function() end
+    local step = options and options.step or function() end
     local disc = VP.vfs.identify(iso)
     if not disc or disc.region ~= 'US' or disc.disc ~= 1 then return nil, 'not Valkyrie Profile USA disc 1' end
     local disc2 = options and options.disc2
@@ -468,6 +471,7 @@ function build.disc(iso, db, out, report, options)
             if bytes then
                 rebuilt[#rebuilt + 1] = { i = i, data = bytes, what = (kind == 'arm' and 'room' or kind) .. ' ' .. i,
                     note = string.format(', %d fit problem(s)', #problems) }
+                step(i / VP.constants.indexCount)
             end
         end
     end
@@ -572,7 +576,9 @@ function build.disc(iso, db, out, report, options)
         from = f.lba + f.size
     end
     original(binEnd)
-    local err = builder:close()
+    step(1)
+    -- With more than one thread the builder holds the whole image in memory.
+    local err = builder:close(1)
     if builder:failed() or (err and err ~= '') then return nil, err or 'build failed' end
     -- Landing zone past the end of the volume for the drive's seeks.
     local blank = string.rep('\0', SECTOR)
