@@ -75,7 +75,7 @@ local function drawConflict(M, v, script, i, e, tokens)
         if theirs.deletedAt then imgui.TextUnformatted('Their version deletes the translation.') end
         imgui.Separator()
         imgui.TextUnformatted('Theirs (' .. (tdb.statusNames[theirs.status] or '?') .. '):')
-        imgui.extra.InputTextMultiline('##theirs', theirs.tokens and M.game.editable(theirs.tokens, v.lookup) or '',
+        imgui.extra.InputTextMultiline('##theirs', theirs.tokens and M.game.editable(theirs.tokens, v.lookup, script) or '',
             600, 100, imgui.constant.InputTextFlags.ReadOnly)
         imgui.TextUnformatted('Yours (' .. (tdb.statusNames[e.status] or '?') .. '):')
         imgui.extra.InputTextMultiline('##yours', e.text, 600, 100, imgui.constant.InputTextFlags.ReadOnly)
@@ -198,7 +198,7 @@ function tab.draw(M, v, script, count, view)
     local e = editState(M, v, script, i)
     imgui.Separator()
     imgui.TextUnformatted('Original')
-    imgui.extra.InputTextMultiline('##original' .. i, M.game.editable(M.game.source(script, i), v.lookup), -1, 90,
+    imgui.extra.InputTextMultiline('##original' .. i, M.game.editable(M.game.source(script, i), v.lookup, script), -1, 90,
         imgui.constant.InputTextFlags.ReadOnly)
     imgui.TextUnformatted('Translation (control codes as {tags}, write {{ and }} for braces)')
     local edited, text = imgui.extra.InputTextMultiline('##translation' .. i, e.text, -1, 120)

@@ -13,7 +13,7 @@
 --   key(script), first(script) the database key and the first string index
 --   source(script, i)          the original tokens of string i
 --   hash(script, i)            the hash stored as srcHash for string i
---   editable(tokens, lookup)   tokens as the text a translator edits
+--   editable(tokens, lookup, script)  tokens as the text a translator edits
 --   parse(script, text, charset) -> tokens, or nil, message, byte position
 --   originalBox(script, i)     { x, y, width, height } of string i, numbers or nil
 --   saveContext(script, i, lookup)  the context handed to beforeSave hooks
@@ -198,7 +198,7 @@ function T.install(M, game)
         local live = row and not row.deletedAt
         local e = {
             base = row and row.version or 0,
-            text = game.editable(live and row.tokens or game.source(script, i), lookup),
+            text = game.editable(live and row.tokens or game.source(script, i), lookup, script),
             -- A line still untranslated opens as draft, so saving a first
             -- translation marks it draft unless the translator picks otherwise.
             status = live and row.status ~= tdb.status.untranslated and row.status or tdb.status.draft,
@@ -431,7 +431,7 @@ function T.install(M, game)
     function M.history(script, i, lookup)
         local out = {}
         for _, h in ipairs(M.db:history(game.key(script), i)) do
-            local t = h.tokens and game.editable(h.tokens, lookup):gsub('\n', ' / ') or ''
+            local t = h.tokens and game.editable(h.tokens, lookup, script):gsub('\n', ' / ') or ''
             if #t > 80 then t = t:sub(1, 80) .. '...' end
             out[#out + 1] = string.format('v%d %s %s %s%s: %s', h.version, os.date('!%Y-%m-%d %H:%M', h.updatedAt),
                 h.author or '?', tdb.statusNames[h.status] or '?', h.deletedAt and ' (deleted)' or '', t)

@@ -2,8 +2,9 @@
 -- for a browser): common/tmodel.lua with Valkyrie Profile's text format,
 -- textboxes and glyphs, plus the page previews. Nothing here draws.
 --
--- A script here is a room script viewer's `extra` (VP.vfs.ptrs): key, first,
--- tokens, raw, textboxes and style. Edit texts are VP.text.toEditable.
+-- A script here is a script viewer's `extra` (VP.vfs.ptrs): key, first,
+-- tokens, raw, textboxes and style. Edit texts are VP.text.toEditable, in the
+-- script's own style: a control code can take other arguments in the other one.
 --
 -- The database file is VP_TDB from the environment, or vp-fr.tdb in the current
 -- directory, unless VP_TDB_URL names a remote one or the Database field holds
@@ -71,10 +72,12 @@ require('tmodel').install(M, {
     first = function(extra) return extra.first end,
     source = function(extra, i) return extra.tokens[i] end,
     hash = function(extra, i) return VP.text.fnv1a64(extra.raw[i]) end,
-    editable = function(tokens, lookup) return VP.text.toEditable(tokens, lookup) end,
+    editable = function(tokens, lookup, extra) return VP.text.toEditable(tokens, lookup, extra and extra.style) end,
     parse = function(extra, text, charset) return VP.text.fromEditable(text, extra.style, charset) end,
     originalBox = function(extra, i) return M.originalBox(extra.textboxes[i]) end,
-    saveContext = function(extra, i, lookup) return { box = M.originalBox(extra.textboxes[i]), lookup = lookup } end,
+    saveContext = function(extra, i, lookup) 
+        return { box = M.originalBox(extra.textboxes[i]), lookup = lookup, style = extra.style }
+    end,
     defaultCharset = function() return VP.constants.font end,
     occurrences = function(extra, i) return M.occurrencesOf(extra, i) end,
     glyph = setmetatable({}, { __index = function(_, k)
@@ -105,7 +108,7 @@ function M.translationPreview(extra, i, e, tokens, lookup)
     local head = M.windowHead(tb, row)
     local window = head and VP.glyphs.windowGeometry(head) or nil
     local box = VP.tdb.effectiveBox(row or {}, M.originalBox(tb))
-    local problems, notes, wrapped = VP.tdb.fitProblems(tokens, box, lookup, M.charset())
+    local problems, notes, wrapped = VP.tdb.fitProblems(tokens, box, lookup, M.charset(), extra.style)
     local unknown = not box.width and not box.height and 'size' or not box.width and 'width' or
         not box.height and 'height'
     if unknown then
@@ -115,14 +118,59 @@ function M.translationPreview(extra, i, e, tokens, lookup)
     return window, VP.glyphs.scrollPages(wrapped, box.height), problems, notes
 end
 
--- The room scripts of a disc image: list of paths, path -> room script viewer.
-local function walkRooms(iso)
-    local list, byPath = {}, {}
+-- The scripts outside the rooms, in the order they are listed: { name, what is
+-- in it }. Keyed by index, plus the entry's tag where a file holds two.
+local otherOrder = { 4797, 4807, 6, 2175, 2176, 2177, 2178, 2179, 2180, 2181, 2182, 2183, 2184, 2185, 4734,
+    1500, 1501, 1806, 1988, 2294 }
+local otherNames = {
+    [4797] = { 'World map', 'place names and descriptions, start of the Sacred Phase, Freya and Valkyrie over Midgard' },
+    [4807] = { 'Sacred Phase', "Freya's report, the heroes' deeds and scenes in Asgard" },
+    [6] = { 'Title menu', 'new game, difficulty, sound mode, memory card, options' },
+    [2175] = { 'Main menu', 'menu entries and party names' },
+    [2176] = { 'Skills menu', 'with the names and descriptions of skills and items' },
+    [2177] = { 'Transfer menu', 'with the names and descriptions of items' },
+    [2178] = { 'Abilities menu', 'attacks and magic, with their names and descriptions' },
+    [2179] = { 'Use Item menu', 'with the names and descriptions of items' },
+    [2180] = { 'Divine Item menu', 'with the names and descriptions of items' },
+    [2181] = { 'Status menu', 'with the names of items, attacks and traits' },
+    [2182] = { 'Party menu', 'and combination practice, with the names of items and attacks' },
+    [2183] = { 'Equipment menu', 'with the names and descriptions of items' },
+    [2184] = { 'Configure menu', 'sound, text speed, buttons' },
+    [2185] = { 'Data menu', 'save, load, memory card' },
+    [4734] = { 'Dungeon map', 'its controls and the dungeon names' },
+    ['1500-00300900'] = { 'Battle menu', 'commands, skills, attacks and magic' },
+    ['1500-00300910'] = { 'Battle names', 'characters and enemies' },
+    [1806] = { 'Battle items', 'names and descriptions of items and magic' },
+    [1988] = { 'Battle advice', "explanations and Valkyrie's lines before some fights" },
+    [2294] = { 'Debug menu', 'test flags and the list of maps' },
+}
+otherNames['1501-00300900'], otherNames['1501-00300910'] = otherNames['1500-00300900'], otherNames['1500-00300910']
+local otherRank = {}
+for k, i in ipairs(otherOrder) do otherRank[i] = k end
+
+-- What a translator sees for a script's path: a room's number, or the name of
+-- a script outside the rooms and what is in it.
+function M.scriptName(path)
+    local room = path:match('/(%d+)%.arm/')
+    if room then return room end
+    local index = tonumber(path:match('/(%d+)%.%a+$') or path:match('/(%d+)%.%a+/'))
+    local n = index and (otherNames[index] or otherNames[index .. '-' .. (path:match('%-(%x+)$') or '')])
+    if n then return n[1], n[2] end
+    return path
+end
+
+-- The scripts of a disc image: list of the room scripts' paths, path -> script
+-- viewer, list of the other scripts' paths.
+local function walkScripts(iso)
+    local list, byPath, others = {}, {}, {}
     local function walk(node, path)
         local children = VP.vfs.expand(node)
         for _, v in ipairs(node.viewers or {}) do
             if v.name == 'Room script' then
                 list[#list + 1] = path
+                byPath[path] = v
+            elseif v.name == 'Script' then
+                others[#others + 1] = path
                 byPath[path] = v
             end
         end
@@ -134,17 +182,24 @@ local function walkRooms(iso)
         end
     end
     walkDir(VP.vfs.expand(VP.vfs.root(iso))[2], '')
-    return list, byPath
+    local function rank(path) return otherRank[tonumber(path:match('/(%d+)%.'))] or math.huge end
+    table.sort(others, function(a, b)
+        local p, q = rank(a), rank(b)
+        if p ~= q then return p < q end
+        return a < b
+    end)
+    return list, byPath, others
 end
 
--- The room scripts of the loaded disc: { list = paths, byPath = path -> room
--- script viewer }, or nil and a message. Built on first use.
-function M.roomScripts()
+-- The scripts of the loaded disc: { list = the room scripts' paths, others =
+-- the other scripts' paths, byPath = path -> script viewer }, or nil and a
+-- message. Built on first use.
+function M.scripts()
     if M.rooms then return M.rooms end
     local iso = PCSX.getCurrentIso()
     if not VP.vfs.identify(iso) then return nil, 'The loaded disc is not Valkyrie Profile.' end
-    local list, byPath = walkRooms(iso)
-    M.rooms, M.sources = { list = list, byPath = byPath }, nil
+    local list, byPath, others = walkScripts(iso)
+    M.rooms, M.sources = { list = list, others = others, byPath = byPath }, nil
     return M.rooms
 end
 
@@ -155,7 +210,7 @@ end
 -- edited from.
 function M.discs()
     if M.discList then return M.discList end
-    local rooms, err = M.roomScripts()
+    local rooms, err = M.scripts()
     if not rooms then return nil, err end
     local function keysOf(list, byPath)
         local keys = {}
@@ -180,7 +235,7 @@ function M.discs()
             -- tree reads its own index from (as in jp.lua); put them back.
             local savedEntries, savedIsos = VP.globals.index.entries, VP.globals.isos
             local ok, r = pcall(function()
-                local list, byPath = walkRooms(iso)
+                local list, byPath = walkScripts(iso)
                 return keysOf(list, byPath)
             end)
             VP.globals.index.entries, VP.globals.isos = savedEntries, savedIsos
@@ -193,15 +248,28 @@ function M.discs()
     return out
 end
 
--- Original text (the editable form) -> the room script strings that hold it,
--- one entry per database row ({ script = extra, i, lookup, path }). Built on
--- first use by reading every room script of the disc.
+-- What two strings share when a translation of one fits the other: the original
+-- text, and the style too when it holds a control code the two styles do not
+-- have in common (they do for line breaks, new pages and pauses).
+local function sourceId(tokens, text, style)
+    if style == 'secondary' then
+        for _, t in ipairs(tokens) do if t.c and t.c > 2 then return style .. '\0' .. text end end
+    end
+    return text
+end
+
+-- Original text (sourceId) -> the script strings that hold it, one entry per
+-- database row ({ script = extra, i, lookup, path }), with `text` the editable
+-- form. Built on first use by reading every script of the disc.
 function M.sourceIndex()
-    local rooms, err = M.roomScripts()
+    local rooms, err = M.scripts()
     if not rooms then return nil, err end
     if M.sources then return M.sources end
     local byText, seen = {}, {}
-    for _, path in ipairs(rooms.list) do
+    local paths = {}
+    for _, path in ipairs(rooms.others) do paths[#paths + 1] = path end
+    for _, path in ipairs(rooms.list) do paths[#paths + 1] = path end
+    for _, path in ipairs(paths) do
         local room = rooms.byPath[path]
         local ptrs = VP.vfs.ptrs(room)
         if ptrs then
@@ -211,10 +279,11 @@ function M.sourceIndex()
                 local id = extra.key .. '\0' .. i
                 if not seen[id] then
                     seen[id] = true
-                    local t = VP.text.toEditable(extra.tokens[i], room.lookup)
+                    local text = VP.text.toEditable(extra.tokens[i], room.lookup, extra.style)
+                    local t = sourceId(extra.tokens[i], text, extra.style)
                     local l = byText[t]
                     if not l then
-                        l = {}
+                        l = { text = text }
                         byText[t] = l
                     end
                     l[#l + 1] = { script = extra, i = i, lookup = room.lookup, path = path }
@@ -232,12 +301,13 @@ end
 function M.occurrencesOf(extra, i)
     local idx = M.sourceIndex()
     if not idx then return nil end
-    return idx[VP.text.toEditable(extra.tokens[i], resolveFont(extra.font))]
+    local text = VP.text.toEditable(extra.tokens[i], resolveFont(extra.font), extra.style)
+    return idx[sourceId(extra.tokens[i], text, extra.style)]
 end
 
 -- Text as the word search compares it: control codes dropped, line breaks as
 -- spaces, no case, no accents, and the game's wide punctuation as ASCII.
-local folded = { ['\194\160'] = ' ', ['’'] = "'", ['‘'] = "'", ['“'] = '"', ['”'] = '"', ['…'] = '...', ['œ'] = 'oe',
+local folded = { ['\194\160'] = ' ', ['\227\128\128'] = ' ', ['’'] = "'", ['‘'] = "'", ['“'] = '"', ['”'] = '"', ['…'] = '...', ['œ'] = 'oe',
     ['Œ'] = 'oe', ['æ'] = 'ae', ['Æ'] = 'ae' }
 for plain, letters in pairs { a = 'àáâãäåÀÁÂÃÄÅ', c = 'çÇ', e = 'éèêëÉÈÊË', i = 'ìíîïÌÍÎÏ', n = 'ñÑ', o = 'òóôõöÒÓÔÕÖ',
     u = 'ùúûüÙÚÛÜ', y = 'ýÿÝŸ' } do
@@ -259,7 +329,7 @@ function M.fold(text)
 end
 
 -- The lines whose original or translation holds every word of `words` (or a
--- longer word starting with it), in room order: { text, trans (nil when
+-- longer word starting with it), in path order: { text, trans (nil when
 -- untranslated), places = { { path, i } } }. A line repeated in several rooms is
 -- listed once per translation it has, so rooms that differ can be told apart.
 function M.search(db, words)
@@ -280,13 +350,14 @@ function M.search(db, words)
         if row.status ~= VP.tdb.status.untranslated then rows[row.key .. '\0' .. row.idx] = row end
     end
     local out = {}
-    for text, list in pairs(idx) do
+    for _, list in pairs(idx) do
+        local text = list.text
         local inSource = holds(text)
         -- Rooms can translate one original differently: a hit per translation.
         local hits = {}
         for _, o in ipairs(list) do
             local row = rows[o.script.key .. '\0' .. o.i]
-            local trans = row and VP.text.toEditable(row.tokens, o.lookup) or nil
+            local trans = row and VP.text.toEditable(row.tokens, o.lookup, o.script.style) or nil
             local hit = hits[trans or false]
             if hit == nil then
                 hit = (inSource or trans and holds(trans)) and { text = text, trans = trans, places = {} } or false
@@ -305,7 +376,7 @@ function M.search(db, words)
     return out
 end
 
--- What is left to translate, per room script, from the database as it is now
+-- What is left to translate, per script, from the database as it is now
 -- (rows written by translate-once count under the status they were saved
 -- with). An original text found in more than half of the room scripts (the
 -- item, artifact and exit messages every room carries) is counted once, in
@@ -313,36 +384,47 @@ end
 -- of its rows. Returns { rooms = { { key, path, paths, total, [0..2] counts,
 -- todo = first untranslated index, draft = first draft index } }, shared = { texts, [0..2], list = {
 -- { path, i, status, rows } } } (a shared text's first row),
--- total = { slots = rows counted, [0..2] } }, or nil and a message.
+-- total = { slots = rows counted, [0..2] } }, or nil and a message. rooms,
+-- shared and total are the rooms only; the other scripts are in others.list,
+-- rows like those of rooms in the order of M.scripts, with others.texts and others[0..2]
+-- counting each text once at its lowest status (the menus repeat the same names).
 function M.recap(db)
     local idx, err = M.sourceIndex()
     if not idx then return nil, err end
     local status = {}
     for row in db:query {} do status[row.key .. '\0' .. row.idx] = row.status end
     local keys, nkeys = {}, 0
-    local rooms = M.roomScripts()
-    for _, path in ipairs(rooms.list) do
+    local rooms = M.scripts()
+    local others = { list = {}, texts = 0, [0] = 0, 0, 0 }
+    local function add(path, other)
         local extra = rooms.byPath[path].extra
-        if extra then
-            local r = keys[extra.key]
-            if r then
-                r.paths = r.paths + 1
-            else
-                nkeys = nkeys + 1
-                keys[extra.key] = { key = extra.key, path = path, paths = 1, total = 0, [0] = 0, 0, 0 }
-            end
+        if not extra then return end
+        local r = keys[extra.key]
+        if r then
+            r.paths = r.paths + 1
+            return
         end
+        r = { key = extra.key, path = path, paths = 1, other = other, total = 0, [0] = 0, 0, 0 }
+        keys[extra.key] = r
+        if other then others.list[#others.list + 1] = r else nkeys = nkeys + 1 end
     end
+    for _, path in ipairs(rooms.others) do add(path, true) end
+    for _, path in ipairs(rooms.list) do add(path, false) end
     local shared = { texts = 0, [0] = 0, 0, 0 }
     for _, list in pairs(idx) do
-        local isShared = #list * 2 > nkeys
-        local low = 2
+        local first, inRooms = nil, 0
+        for _, o in ipairs(list) do
+            if not keys[o.script.key].other then first, inRooms = first or o, inRooms + 1 end
+        end
+        local isShared = inRooms * 2 > nkeys
+        local low, otherLow = 2, nil
         for _, o in ipairs(list) do
             local st = status[o.script.key .. '\0' .. o.i] or 0
-            if isShared then
+            local r = keys[o.script.key]
+            if r.other then otherLow = math.min(otherLow or 2, st) end
+            if isShared and not r.other then
                 if st < low then low = st end
             else
-                local r = keys[o.script.key]
                 r.total, r[st] = r.total + 1, r[st] + 1
                 if st == 0 and (not r.todo or o.i < r.todo) then r.todo = o.i end
                 if st == 1 and (not r.draft or o.i < r.draft) then r.draft = o.i end
@@ -351,15 +433,18 @@ function M.recap(db)
         if isShared then
             shared.texts, shared[low] = shared.texts + 1, shared[low] + 1
             shared.list = shared.list or {}
-            shared.list[#shared.list + 1] = { path = list[1].path, i = list[1].i, status = low, rows = #list }
+            shared.list[#shared.list + 1] = { path = first.path, i = first.i, status = low, rows = inRooms }
         end
+        if otherLow then others.texts, others[otherLow] = others.texts + 1, others[otherLow] + 1 end
     end
     table.sort(shared.list or {}, function(a, b) return a.i < b.i end)
     local out, total = {}, { slots = shared.texts, [0] = shared[0], shared[1], shared[2] }
     for _, r in pairs(keys) do
-        out[#out + 1] = r
-        total.slots = total.slots + r.total
-        for s = 0, 2 do total[s] = total[s] + r[s] end
+        if not r.other then
+            out[#out + 1] = r
+            total.slots = total.slots + r.total
+            for s = 0, 2 do total[s] = total[s] + r[s] end
+        end
     end
     -- Per disc: the rooms it carries, with the shared lines counted once.
     local perDisc = {}
@@ -380,5 +465,5 @@ function M.recap(db)
         end
         perDisc[#perDisc + 1] = t
     end
-    return { rooms = out, shared = shared, total = total, discs = perDisc }
+    return { rooms = out, others = others, shared = shared, total = total, discs = perDisc }
 end
