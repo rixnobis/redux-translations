@@ -3,8 +3,9 @@
 --
 --   http://localhost:8080/api/v1/lua/vp
 --
--- It lists the room scripts of the loaded disc with what is left to translate
--- in each (the lines every room shares counted once), edits one string at a time
+-- It lists the scripts of the loaded disc, the ones outside the rooms (world
+-- map, menus, battle) first, with what is left to translate in each (the lines
+-- every room shares counted once), edits one string at a time
 -- with the database's versioned save (a stale version shows both versions),
 -- runs the fit check, and shows the game screen from /api/v1/screen/still.
 --
@@ -29,8 +30,8 @@ local richPair = web.richPair
 -- The rich editor's script: common/ in the zip, ../common in a source tree.
 web.loadRichScript(VP.readFile, { 'common/rich-text.js', '../common/rich-text.js' })
 
--- path -> room script viewer, over the whole disc, built on first use.
-function W.index() return M.roomScripts() end
+-- path -> script viewer, over the whole disc, built on first use.
+function W.index() return M.scripts() end
 
 local function ensureDb()
     if not M.db and not M.dbError then M.open(M.path) end
@@ -107,7 +108,7 @@ local function searchPage(words)
                 break
             end
             rooms[#rooms + 1] = H.a { href = link { { 'p', 'edit' }, { 'path', place.path }, { 'i', place.i } },
-                place.path:match('/(%d+)%.arm/') or place.path }
+                (M.scriptName(place.path)) }
             rooms[#rooms + 1] = ' '
         end
         rows[#rows + 1] = H.tr { H.td(rooms), H.td(plain(hit.text)),
@@ -120,12 +121,12 @@ local function searchPage(words)
         words:find('%S') and H.p(string.format('%d lines found%s.', #hits,
             #hits > MAX_HITS and string.format(', the first %d shown: add a word', MAX_HITS) or '')) or false,
         #rows > 0 and H.table { class = 'list',
-            H.tr { H.th 'Room', H.th 'Original', H.th 'Translation' }, rows } or false,
+            H.tr { H.th 'Script', H.th 'Original', H.th 'Translation' }, rows } or false,
     })
 end
 
--- The recap: what is left per room script, the lines every room shares, and
--- the whole disc. Query: q filters on the path, todo=1 keeps rooms with
+-- The recap: what is left per script, the lines every room shares, and
+-- the whole disc. Query: q filters on the path and the name, todo=1 keeps those with
 -- untranslated lines, draft=1 those with drafts, sort = room | left | draft |
 -- done | total.
 local function listPage(q, todo, draft, sort)
@@ -160,16 +161,17 @@ local function listPage(q, todo, draft, sort)
     local function th(label, key)
         return H.th { key == sort and label or H.a { href = here { { 'sort', key } }, label } }
     end
-    local rows = {}
-    for _, r in ipairs(recap.rooms) do
-        local keep = (not q or q == '' or r.path:lower():find(q:lower(), 1, true)) and (not todo or r[0] > 0) and
-            (not draft or r[1] > 0)
+    local function rowOf(r)
+        local name, about = M.scriptName(r.path)
+        local keep = (not q or q == '' or (r.path .. ' ' .. name):lower():find(q:lower(), 1, true)) and
+            (not todo or r[0] > 0) and (not draft or r[1] > 0)
         if keep then
-            local room = r.path:match('/(%d+)%.arm/') or r.path
-            rows[#rows + 1] = H.tr {
+            return H.tr {
                 H.td { H.a { href = link { { 'p', 'edit' }, { 'path', r.path },
-                    { 'i', draft and r.draft or r.todo or idx.byPath[r.path].extra.first } }, room }, r.paths > 1 and H.span { class = 'dim', string.format(' (+%d)', r.paths - 1) } or false },
-                H.td { H.span { class = 'dim', r.path } }, H.td(r.discs or ''),
+                    { 'i', draft and r.draft or r.todo or idx.byPath[r.path].extra.first } }, name },
+                    r.paths > 1 and H.span { class = 'dim', string.format(' (+%d)', r.paths - 1) } or false },
+                H.td { about and { about, ' ' } or false, H.span { class = 'dim', r.path } },
+                not r.other and H.td(r.discs or ''),
                 H.td(tostring(r.total)), H.td(tostring(r[0])),
                 H.td { r.draft and H.a { href = link { { 'p', 'edit' }, { 'path', r.path }, { 'i', r.draft } }, tostring(r[1]) } or
                     tostring(r[1]) },
@@ -178,13 +180,18 @@ local function listPage(q, todo, draft, sort)
             }
         end
     end
+    local rows, otherRows = {}, {}
+    for _, r in ipairs(recap.rooms) do rows[#rows + 1] = rowOf(r) end
+    local others = recap.others
+    for _, r in ipairs(others.list) do otherRows[#otherRows + 1] = rowOf(r) end
     local sh = recap.shared
     local sharedRows = {}
     for _, t in ipairs(sh.list or {}) do
         local room = idx.byPath[t.path]
         sharedRows[#sharedRows + 1] = H.li {
             H.a { href = link { { 'p', 'edit' }, { 'path', t.path }, { 'i', t.i } },
-                (VP.text.toEditable(room.extra.tokens[t.i], room.lookup or resolveFont(room.extra.font)):gsub('\n', ' / ')) },
+                (VP.text.toEditable(room.extra.tokens[t.i], room.lookup or resolveFont(room.extra.font), room.extra.style)
+                    :gsub('\n', ' / ')) },
             ' ', H.span { class = 'dim', string.format('(%s, %d rooms)', VP.tdb.statusNames[t.status], t.rows) },
         }
     end
@@ -199,9 +206,11 @@ local function listPage(q, todo, draft, sort)
     return html('200 OK', 'VP translation', {
         H.h1 'Valkyrie Profile translation',
         header(),
-        H.p { string.format('All discs: %d lines to translate, %d untranslated, %d draft, %d reviewed (%s). ',
+        H.p { string.format('Rooms, all discs: %d lines to translate, %d untranslated, %d draft, %d reviewed (%s). ',
             T.slots, T[0], T[1], T[2], pct(T, T.slots)), bar(T, T.slots) },
         discRows,
+        H.p { string.format('Outside the rooms: %d different lines, %d untranslated, %d draft, %d reviewed (%s). ',
+            others.texts, others[0], others[1], others[2], pct(others, others.texts)), bar(others, others.texts) },
         H.p { string.format('Shared lines (in every room, counted once): %d, %d untranslated, %d draft, %d reviewed. ',
             sh.texts, sh[0], sh[1], sh[2]), bar(sh, sh.texts) },
         H.ul(sharedRows),
@@ -209,13 +218,22 @@ local function listPage(q, todo, draft, sort)
         H.form { method = 'get', action = BASE,
             H.input { type = 'hidden', name = 'p', value = 'list' },
             H.input { type = 'hidden', name = 'sort', value = sort },
-            H.input { type = 'text', name = 'q', value = q or '', placeholder = 'room number, e.g. 3613' }, ' ',
+            H.input { type = 'text', name = 'q', value = q or '', placeholder = 'room number or name, e.g. 3613', size = 28 }, ' ',
             H.label { H.input { type = 'checkbox', name = 'todo', value = '1', checked = todo and true or nil },
-                ' only rooms with untranslated lines' }, ' ',
+                ' only scripts with untranslated lines' }, ' ',
             H.label { H.input { type = 'checkbox', name = 'draft', value = '1', checked = draft and true or nil },
-                ' only rooms with drafts' },
+                ' only scripts with drafts' },
             ' ', H.input { type = 'submit', value = 'Filter' },
         },
+        #otherRows > 0 and {
+            H.h3 'Outside the rooms',
+            H.p { class = 'dim', 'The menus repeat many of the same names: a translation saved on one also fills the others.' },
+            H.table { class = 'list',
+                H.tr { H.th 'Script', H.th 'What is in it', H.th 'Lines', H.th 'Untranslated', H.th 'Draft', H.th 'Reviewed',
+                    H.th 'Progress', H.th '' },
+                otherRows },
+        } or false,
+        H.h3 'Rooms',
         H.p(string.format('%d of %d room scripts (%d paths; rooms sharing a script are one row)', #rows, #recap.rooms, #idx.list)),
         H.table { class = 'list',
             H.tr { th('Room', 'room'), H.th 'Script', H.th 'Discs', th('Lines', 'total'), th('Untranslated', 'left'), th('Draft', 'draft'),
@@ -270,7 +288,7 @@ local function editPage(path, i, e, message, conflict)
     local idx, err = W.index()
     if not idx then return html('200 OK', 'Error', { H.p { class = 'red', err } }) end
     local room = idx.byPath[path]
-    if not room then return html('404 Not Found', 'Not found', { H.p { class = 'red', 'No room script ' .. path } }) end
+    if not room then return html('404 Not Found', 'Not found', { H.p { class = 'red', 'No script ' .. tostring(path) } }) end
     local db, dberr = ensureDb()
     if not db then return html('200 OK', 'Error', { H.p { class = 'red', dberr } }) end
     local ptrs, perr = VP.vfs.ptrs(room)
@@ -294,7 +312,7 @@ local function editPage(path, i, e, message, conflict)
         nx and H.a { href = at(nx), 'next untranslated' } or 'every string is translated', ' | ',
         nd and nd ~= i and H.a { href = at(nd), 'next draft' } or
             nd and 'no other draft here' or 'no draft here', ' | ',
-        H.a { href = link { { 'p', 'list' }, { 'draft', '1' } }, 'rooms with drafts' },
+        H.a { href = link { { 'p', 'list' }, { 'draft', '1' } }, 'scripts with drafts' },
     }
 
     local tokens, perr2, ppos = M.parse(extra, e)
@@ -348,7 +366,7 @@ local function editPage(path, i, e, message, conflict)
             conflict.deletedAt and H.p 'Their version deletes the translation.' or false,
             H.p('Theirs (' .. (VP.tdb.statusNames[conflict.status] or '?') .. '):'),
             richPair(H.textarea { rows = 4, readonly = true,
-                conflict.tokens and VP.text.toEditable(conflict.tokens, lookup) or '' }, target, true),
+                conflict.tokens and VP.text.toEditable(conflict.tokens, lookup, extra.style) or '' }, target, true),
             H.p 'Yours is in the editor below. Save again to keep yours over theirs, or',
             H.a { href = at(i), 'take theirs' }, '.',
         }
@@ -367,7 +385,7 @@ local function editPage(path, i, e, message, conflict)
             end
             differ[#differ + 1] = ' '
             differ[#differ + 1] = H.a { href = link { { 'p', 'edit' }, { 'path', o.path }, { 'i', o.i } },
-                o.path:match('[^/]*/[^/]*$') .. ' #' .. o.i }
+                M.scriptName(o.path) .. ' #' .. o.i }
         end
         occBlock = H.div {
             H.p { class = #occ.differ > 0 and 'yellow' or 'dim', M.occurrenceLine(occ) },
@@ -382,15 +400,17 @@ local function editPage(path, i, e, message, conflict)
     local hist = {}
     for _, line in ipairs(M.history(extra, i, lookup)) do hist[#hist + 1] = H.div(line) end
 
-    return html('200 OK', path .. ' #' .. i, {
-        H.h1 { path, ' #', i },
+    local name, about = M.scriptName(path)
+    return html('200 OK', name .. ' #' .. i, {
+        H.h1 { about and name or path, ' #', i },
+        about and H.p { about, ' ', H.span { class = 'dim', path } } or false,
         header(at(i)),
         nav,
         conflictBlock,
         H.div { class = 'cols',
             H.div {
                 H.h3 'Original',
-                richPair(H.textarea { rows = 4, readonly = true, VP.text.toEditable(extra.tokens[i], lookup) },
+                richPair(H.textarea { rows = 4, readonly = true, VP.text.toEditable(extra.tokens[i], lookup, extra.style) },
                     source, true),
                 jpBlock,
                 H.form { method = 'post', action = link { { 'p', 'save' } },
@@ -407,12 +427,13 @@ local function editPage(path, i, e, message, conflict)
                     richPair(H.textarea { name = 'text', rows = 6, e.text }, target, false),
                     e.sourceChanged and H.p { class = 'red', 'The original text changed since this translation was saved.' }
                         or false,
-                    H.p {
+                    -- A script outside the rooms has no box of its own to change.
+                    not extra.simple and H.p {
                         H.label { H.input { type = 'checkbox', name = 'override', value = '1', checked = e.override },
                             ' Override box' },
                         boxField('x', 'boxX'), boxField('y', 'boxY'), boxField('width', 'boxW'),
                         boxField('height', 'boxH'),
-                    },
+                    } or false,
                     H.p(statuses),
                     occBlock,
                     H.p {
@@ -454,7 +475,8 @@ local function save(form)
     e.status = tonumber(form.status) or e.status
     e.note = form.note or ''
     if form.author and form.author ~= '' then e.author = form.author end
-    e.override = form.override == '1'
+    -- The page offers no box outside the rooms: a stored one stays as it is.
+    if not extra.simple then e.override = form.override == '1' end
     -- The box is only on the page when the line has other occurrences.
     if form.occ == '1' then e.propagate = form.propagate == '1' end
     for _, k in ipairs({ 'boxX', 'boxY', 'boxW', 'boxH' }) do e[k] = math.max(0, tonumber(form[k]) or e[k]) end

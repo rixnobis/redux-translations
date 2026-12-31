@@ -13,13 +13,15 @@
 --   key(script), first(script) the database key and the first string index
 --   source(script, i)          the original tokens of string i
 --   hash(script, i)            the hash stored as srcHash for string i
---   editable(tokens, lookup)   tokens as the text a translator edits
+--   editable(tokens, lookup, script)  tokens as the text a translator edits
 --   parse(script, text, charset) -> tokens, or nil, message, byte position
 --   originalBox(script, i)     { x, y, width, height } of string i, numbers or nil
 --   saveContext(script, i, lookup)  the context handed to beforeSave hooks
 --   defaultCharset()           the characters allowed with no database open
 --   occurrences(script, i)     optional: the other strings with the same original
 --                              text, a list of { script, i, lookup, path }
+--   accepts(target, tokens, script)  optional: whether tokens saved on script can be
+--                              copied to target, one of its occurrences
 --   glyph                      the glyph format, see the Glyphs section below
 --
 -- An edit state is a plain table: base (the version it was loaded from), text,
@@ -198,7 +200,7 @@ function T.install(M, game)
         local live = row and not row.deletedAt
         local e = {
             base = row and row.version or 0,
-            text = game.editable(live and row.tokens or game.source(script, i), lookup),
+            text = game.editable(live and row.tokens or game.source(script, i), lookup, script),
             -- A line still untranslated opens as draft, so saving a first
             -- translation marks it draft unless the translator picks otherwise.
             status = live and row.status ~= tdb.status.untranslated and row.status or tdb.status.draft,
@@ -324,8 +326,8 @@ function T.install(M, game)
     -- draft. A target that already holds `tokens` only ever goes from draft to
     -- reviewed, when the saved line is reviewed and the target's box takes it.
     -- Returns counts: written, already, changed (moved on meanwhile, skipped),
-    -- refused.
-    local function propagate(targets, e, tokens, previous)
+    -- refused (by the box check, or by the game for that target).
+    local function propagate(script, targets, e, tokens, previous)
         local n = { written = 0, changed = 0, refused = 0, already = 0 }
         for _, t in ipairs(targets) do
             local cur = M.db:get(t.key, t.i)
@@ -335,6 +337,8 @@ function T.install(M, game)
                 n.already = n.already + 1
             elseif not holds and not still then
                 n.changed = n.changed + 1
+            elseif game.accepts and not game.accepts(t.script, tokens, script) then
+                n.refused = n.refused + 1
             else
                 local author = e.author or M.author
                 local row = {
@@ -389,7 +393,7 @@ function T.install(M, game)
         if ok then
             e.base, e.sourceChanged, e.serverChanged, e.orig = r.version, false, nil, snapshot(e)
             if M.remote then M.watched[game.key(script) .. '\0' .. i] = { e = e, expected = expected } end
-            if targets and #targets > 0 then e.propagated = propagate(targets, e, tokens, previous) end
+            if targets and #targets > 0 then e.propagated = propagate(script, targets, e, tokens, previous) end
             e.occurrences = nil
             return 'saved', r
         elseif ok == false then
@@ -431,7 +435,7 @@ function T.install(M, game)
     function M.history(script, i, lookup)
         local out = {}
         for _, h in ipairs(M.db:history(game.key(script), i)) do
-            local t = h.tokens and game.editable(h.tokens, lookup):gsub('\n', ' / ') or ''
+            local t = h.tokens and game.editable(h.tokens, lookup, script):gsub('\n', ' / ') or ''
             if #t > 80 then t = t:sub(1, 80) .. '...' end
             out[#out + 1] = string.format('v%d %s %s %s%s: %s', h.version, os.date('!%Y-%m-%d %H:%M', h.updatedAt),
                 h.author or '?', tdb.statusNames[h.status] or '?', h.deletedAt and ' (deleted)' or '', t)

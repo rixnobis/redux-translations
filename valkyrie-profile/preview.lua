@@ -137,7 +137,9 @@ end
 
 -- Rebuilds a simple script: the strings with a row are encoded from its
 -- tokens, with the terminator the original range had, the others are copied.
-function preview.rebuildSimple(original, rows)
+-- style is the script's control codes, 'secondary' for a .carc's (VP.text).
+function preview.rebuildSimple(original, rows, style)
+    style = style or 'primary'
     local p = preview.parseSimple(original)
     local head = ffi.new('uint32_t[?]', 1 + 2 * p.n)
     head[0] = p.start
@@ -154,10 +156,10 @@ function preview.rebuildSimple(original, rows)
                 local buf = Support.File.buffer()
                 buf:write(p.text)
                 buf:rSeek(p.offsets[i])
-                toks.terminated = VP.text.decodeTokens(buf, 'primary', p.offsets[i + 1]).terminated
+                toks.terminated = VP.text.decodeTokens(buf, style, p.offsets[i + 1]).terminated
                 buf:close()
             end
-            bytes = VP.text.encodeTokens(toks, 'primary')
+            bytes = VP.text.encodeTokens(toks, style)
         end
         if offset > 0xffffff then error('strings are past what a pointer reaches') end
         head[1 + 2 * (i - 1)], head[2 + 2 * (i - 1)] = p.tags[i], offset

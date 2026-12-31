@@ -23,7 +23,8 @@ Every file sits in one index, two XOR-scrambled tables at sectors 150 and 160
 archives under `GAME/ROOMS`; a room's tag-4 member holds its script (logic,
 a pointer table, then the strings) in chunk 0 and a font with only the glyphs
 that room uses in chunk 1. A string is a stream of glyph indices into that
-font, mixed with control codes (`text.lua`, documented in `tags.lua`).
+font, mixed with control codes (`text.lua`, documented in `tags.lua`). The
+`.carc` scripts (world map, Sacred Phase) have their own set of codes.
 
 ## The files
 
@@ -41,7 +42,9 @@ font, mixed with control codes (`text.lua`, documented in `tags.lua`).
   part does the versioned writes, history, soft deletes and stored glyphs.
 - `translate-model.lua` is shared by the two views: `translate.lua` (the
   ImGui tab) and `translate-web.lua` (the web page, with `../common/web.lua` and
-  `../common/rich-text.js`).
+  `../common/rich-text.js`). The web page also lists the scripts outside the
+  rooms (world map, Sacred Phase, menus, battle), under the names in
+  `translate-model.lua`; their box sizes are not known, and it says so.
   `glyph-editor.lua` and `translate-web-glyphs.lua` are the glyph editors.
 - `preview.lua` rebuilds a room script, or the script of a `.sarc` (the title
   and menu text, such as the difficulty screen), from the database and patches

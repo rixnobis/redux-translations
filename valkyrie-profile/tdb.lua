@@ -43,19 +43,19 @@ end
 function VP.tdb.fitHook(row, context, db)
     if row.status ~= VP.tdb.status.reviewed or not row.tokens then return nil end
     local box = VP.tdb.effectiveBox(row, context.box)
-    local problems = VP.tdb.fitProblems(row.tokens, box, context.lookup, db and db:charset())
+    local problems = VP.tdb.fitProblems(row.tokens, box, context.lookup, db and db:charset(), context.style)
     if #problems > 0 then return 'Cannot be marked reviewed: ' .. problems[1] end
     return nil
 end
 
 -- Returns the problems that stop a review, and the notes that do not (pages
 -- that scroll). charset is the characters that have a glyph (the font
--- database when nil).
-function VP.tdb.fitProblems(tokens, box, lookup, charset)
+-- database when nil), style the script's control codes (VP.text).
+function VP.tdb.fitProblems(tokens, box, lookup, charset, style)
     local problems, notes = {}, {}
-    local widths, missing = VP.glyphs.measureTokens(tokens, lookup, nil, charset)
+    local widths, missing = VP.glyphs.measureTokens(tokens, lookup, style, charset)
     if missing > 0 then problems[#problems + 1] = missing .. ' characters have no glyph' end
-    local pages, tooWide = VP.glyphs.wrapPages(VP.glyphs.pagesFromTokens(tokens, lookup), box.width, charset)
+    local pages, tooWide = VP.glyphs.wrapPages(VP.glyphs.pagesFromTokens(tokens, lookup, style), box.width, charset)
     if tooWide then
         problems[#problems + 1] = string.format('a word is wider than the box (%d px) and cannot wrap', box.width)
     end
