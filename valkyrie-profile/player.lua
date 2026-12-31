@@ -5,13 +5,18 @@
 -- player-autoexec.lua starts it there. The texts are for the players.
 
 Support.extra.dofile((debug.getinfo(1, 'S').source:match('^@(.*/)') or '') .. 'boot.lua')
-for _, name in ipairs({ 'base64', 'constants', 'filemap', 'font', 'font-database', 'languages', 'fontedit', 'index', 'text', 'tags',
-    'tag-counts', 'disasm', 'scripts', 'room', 'arcgfx', 'carc', 'cscript', 'slz', 'utils', 'vfs', 'glyphs', 'tdb',
-    'preview', 'build' }) do
+for _, name in ipairs({ 'base64', 'constants', 'filemap', 'font', 'index', 'text', 'disasm', 'scripts', 'room', 'arcgfx',
+    'carc', 'cscript', 'slz', 'utils', 'vfs', 'preview', 'build', 'disc-font' }) do
     require('vp.' .. name)
 end
 generateFileMap()
-decodeFonts()
+
+-- The rest wants the game's font, which comes off the player's disc.
+local function loadFont(iso)
+    if VP.constants.font then return end
+    VP.constants.font = VP.discFont.read(iso, require('vp.glyph-places'))
+    for _, name in ipairs({ 'languages', 'fontedit', 'tdb' }) do require('vp.' .. name) end
+end
 
 local player = { discs = {}, errors = {} }
 VP.player = player
@@ -132,6 +137,9 @@ function player.make(path)
     if #player.errors > 0 then return end
     player.state, player.share, player.path = 'text', 0, path
     player.work = coroutine.create(function()
+        -- The font takes a few seconds in a browser, so the window says first what it does.
+        coroutine.yield()
+        loadFont(player.discs[1].iso)
         local db, close = openTranslation()
         local files = 0
         local function step(share)

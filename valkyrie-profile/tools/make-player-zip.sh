@@ -1,27 +1,26 @@
 #!/bin/sh
 # Assemble the players' zip: the disc files in, one translated image out.
-#   make-player-zip.sh <font-database.lua> <translation.sqlite> <output.zip> [main-menu-dir]
+#   make-player-zip.sh <translation.sqlite> <output.zip> [main-menu-dir]
 # The database goes in with the current text of each line and nothing else: no
 # history, no names, no notes. Give it a copy made with sqlite3's .backup, never
-# the file a server has open. Everything named here is game data, see make-zip.sh.
+# the file a server has open. The game's font isn't in the zip: disc-font.lua
+# reads it off the player's disc.
 set -e
-font=$1
-db=$2
-out=$3
-menu=$4
-[ -f "$font" ] && [ -f "$db" ] && [ -n "$out" ] || {
-    echo "usage: $0 <font-database.lua> <translation.sqlite> <output.zip> [main-menu-dir]" >&2
+db=$1
+out=$2
+menu=$3
+[ -f "$db" ] && [ -n "$out" ] || {
+    echo "usage: $0 <translation.sqlite> <output.zip> [main-menu-dir]" >&2
     exit 1
 }
 here=$(cd "$(dirname "$0")/.." && pwd)
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-for m in boot player base64 constants filemap font languages fontedit index text tags tag-counts disasm scripts room arcgfx \
-    carc cscript slz utils vfs glyphs tdb preview build; do
+for m in boot player base64 constants filemap font languages fontedit index text disasm scripts room arcgfx \
+    carc cscript slz utils vfs tdb preview build disc-font glyph-places; do
     cp "$here/$m.lua" "$stage/"
 done
 cp "$here/player-autoexec.lua" "$stage/autoexec.lua"
-cp "$font" "$stage/font-database.lua"
 mkdir "$stage/common"
 cp "$here/../common/tdb.lua" "$stage/common/"
 if [ -n "$menu" ]; then
