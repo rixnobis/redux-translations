@@ -80,6 +80,7 @@ require('tmodel').install(M, {
     end,
     defaultCharset = function() return VP.constants.font end,
     occurrences = function(extra, i) return M.occurrencesOf(extra, i) end,
+    accepts = function(target, tokens, extra) return target.style == extra.style or not M.styled(tokens) end,
     glyph = setmetatable({}, { __index = function(_, k)
         local F = VP.fontedit
         if k == 'height' then return F.HEIGHT end
@@ -248,14 +249,17 @@ function M.discs()
     return out
 end
 
+-- Whether tokens hold a control code that belongs to one style only: all but
+-- line breaks, new pages and pauses.
+function M.styled(tokens)
+    for _, t in ipairs(tokens) do if t.c and t.c > 2 then return true end end
+    return false
+end
+
 -- What two strings share when a translation of one fits the other: the original
--- text, and the style too when it holds a control code the two styles do not
--- have in common (they do for line breaks, new pages and pauses).
+-- text, and the style too when it holds a code of that style only.
 local function sourceId(tokens, text, style)
-    if style == 'secondary' then
-        for _, t in ipairs(tokens) do if t.c and t.c > 2 then return style .. '\0' .. text end end
-    end
-    return text
+    return style == 'secondary' and M.styled(tokens) and style .. '\0' .. text or text
 end
 
 -- Original text (sourceId) -> the script strings that hold it, one entry per

@@ -162,14 +162,40 @@ translate(pathOf 'World map', {
 })
 translate(pathOf 'Sacred Phase', { [799] = swap('I guess this is the end', "C'est donc la fin, à présent") })
 
+-- A translation is copied to the other lines with the same original, but not into
+-- the other style when it holds a code that style would read differently.
+do
+    local from, i, other
+    local phase = scripts.byPath[pathOf 'Sacred Phase']
+    for k = 1, #phase.extra.tokens do
+        for _, o in ipairs(M.occurrencesOf(phase.extra, k)) do
+            if o.script.style == 'primary' and o.script.simple then from, i, other = phase, k, o break end
+        end
+        if from then break end
+    end
+    local function saved(text)
+        local e = M.loadEdit(from.extra, i, from.lookup)
+        e.text = text
+        assert(M.save(from.extra, i, e, assert(M.parse(from.extra, e)), e.base, from.lookup) == 'saved')
+        local row = M.db:get(other.script.key, other.i)
+        return row and VP.text.toEditable(row.tokens, other.lookup, other.script.style), e.propagated
+    end
+    local got = saved('Essai un')
+    check(got == 'Essai un', 'a translation reaches the other style (' .. M.scriptName(other.path) .. ' #' .. other.i .. ')')
+    local got2, n = saved('Essai {c3 5}deux')
+    check(got2 == 'Essai un' and n.refused > 0, 'a translation with a code of its own style does not (' .. tostring(got2) .. ')')
+end
+
 -- The list and the search afterwards.
 local after = assert(M.recap(M.db))
 local map = after.others.list[1]
 check(M.scriptName(map.path) == 'World map' and map[1] == 3 and map.total == 136 and map.todo == 1,
     string.format('the list counts %d drafts of %d lines on the world map', map[1], map.total))
 local list = get('p=list')
-check(list:find('World map', 1, true) and list:find('Outside the rooms', 1, true) and list:find('3613', 1, true),
-    'the list page has the world map and the rooms')
+local mapRow = list:match('<tr><td><a[^>]*>World map</a>.-</tr>')
+check(mapRow and select(2, mapRow:gsub('<td', '')) == 8 and mapRow:find('<td>136</td><td>' .. map[0] .. '</td>', 1, true),
+    'the world map has a row, its counts under their headings')
+check(list:find('<h3>Outside the rooms', 1, true) and list:find('ROOMS/3613', 1, true), 'the list page has both tables')
 check(get('p=list&q=world'):find('World map', 1, true) and not get('p=list&q=world'):find('ROOMS/3613', 1, true),
     'the filter finds it by name')
 local function hit(words, name, i)

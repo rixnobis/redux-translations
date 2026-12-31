@@ -171,7 +171,7 @@ local function listPage(q, todo, draft, sort)
                     { 'i', draft and r.draft or r.todo or idx.byPath[r.path].extra.first } }, name },
                     r.paths > 1 and H.span { class = 'dim', string.format(' (+%d)', r.paths - 1) } or false },
                 H.td { about and { about, ' ' } or false, H.span { class = 'dim', r.path } },
-                r.other and false or H.td(r.discs or ''),
+                not r.other and H.td(r.discs or ''),
                 H.td(tostring(r.total)), H.td(tostring(r[0])),
                 H.td { r.draft and H.a { href = link { { 'p', 'edit' }, { 'path', r.path }, { 'i', r.draft } }, tostring(r[1]) } or
                     tostring(r[1]) },
@@ -475,7 +475,8 @@ local function save(form)
     e.status = tonumber(form.status) or e.status
     e.note = form.note or ''
     if form.author and form.author ~= '' then e.author = form.author end
-    e.override = form.override == '1' and not extra.simple
+    -- The page offers no box outside the rooms: a stored one stays as it is.
+    if not extra.simple then e.override = form.override == '1' end
     -- The box is only on the page when the line has other occurrences.
     if form.occ == '1' then e.propagate = form.propagate == '1' end
     for _, k in ipairs({ 'boxX', 'boxY', 'boxW', 'boxH' }) do e[k] = math.max(0, tonumber(form[k]) or e[k]) end
