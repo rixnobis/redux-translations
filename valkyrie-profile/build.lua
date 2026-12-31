@@ -207,6 +207,82 @@ function build.agx(file, db)
     return table.concat(head) .. table.concat(body), problems
 end
 
+-- The plain content of file i as an SLZ container's single chunk.
+local function singleChunk(member)
+    local chunks = VP.slz.chunks(build.bufferOf(member))
+    if #chunks ~= 1 then error('expected one SLZ chunk, found ' .. #chunks) end
+    return VP.slz.decode(chunks[1])
+end
+
+-- A simple script and its font (plain bytes) with the database's translations:
+-- the new script, the new font (nil when unchanged) and the problem list, or
+-- nil when the database changes nothing.
+local function translated(script, font, db, style)
+    local saved = VP.preview.db
+    VP.preview.db = db
+    local entry = VP.preview.patched(script, font, 'simple', style)
+    VP.preview.db = saved
+    if entry.error then error('script ' .. entry.key .. ': ' .. entry.error) end
+    if not entry.script then return nil end
+    return entry.script, entry.font, entry.problems or {}
+end
+
+-- A .carc archive (world map, Sacred Phase): u32 count, then a u32 per entry
+-- with its tag in the top byte and its offset in the rest, then the entries,
+-- each one SLZ chunk. The script (tag 2) and its font (tag 1) pair up in order,
+-- either first. The game takes each entry's memory from its chunk header, so
+-- both can grow. Same contract as build.room.
+function build.carc(file, db)
+    if #file < 4 then error('carc archive shorter than its header') end
+    local n = u32(file, 0)
+    if 4 + 4 * n > #file then error('carc entry table (' .. n .. ' entries) runs past the file') end
+    local entries = {}
+    for i = 1, n do
+        local packed = u32(file, 4 * i)
+        entries[i] = { tag = packed >> 24, offset = packed & 0xffffff }
+    end
+    local changed, problems = false, {}
+    local script, font
+    for i, e in ipairs(entries) do
+        local stop = entries[i + 1] and entries[i + 1].offset or #file
+        if e.offset < 4 + 4 * n or stop < e.offset or stop > #file then error('carc entry ' .. i .. ' runs past the file') end
+        e.data = file:sub(e.offset + 1, stop)
+        if e.tag == 2 then script = e elseif e.tag == 1 then font = e end
+        if script and font then
+            local text, glyphs, p = translated(singleChunk(script.data), singleChunk(font.data), db, 'secondary')
+            if text then
+                script.data = build.reslz(script.data, { text })
+                if glyphs then font.data = build.reslz(font.data, { glyphs }) end
+                changed = true
+                for _, s in ipairs(p) do problems[#problems + 1] = s end
+            end
+            script, font = nil, nil
+        end
+    end
+    if not changed then return nil, problems end
+    -- The last entry runs to the end of the file's last sector: keep its chunk only.
+    local last = entries[n]
+    last.data = last.data:sub(1, align4(16 + u32(last.data, 4)))
+    local head, body, offset = { w32(n) }, {}, 4 + 4 * n
+    for i, e in ipairs(entries) do
+        if offset > 0xffffff then error('carc entry ' .. i .. ' is past what an offset reaches') end
+        head[#head + 1] = w32(e.tag << 24 | offset)
+        body[i] = e.data
+        offset = offset + #e.data
+    end
+    return table.concat(head) .. table.concat(body), problems
+end
+
+-- A .script file: an SLZ container whose two chunks are the script and its font.
+-- Same contract as build.room.
+function build.cscript(file, db)
+    local chunks = VP.slz.chunks(build.bufferOf(file))
+    if #chunks ~= 2 then error('script file with ' .. #chunks .. ' chunks') end
+    local text, glyphs, problems = translated(VP.slz.decode(chunks[1]), VP.slz.decode(chunks[2]), db, 'primary')
+    if not text then return nil, {} end
+    return build.reslz(file, { text, glyphs }), problems
+end
+
 -- An IPS patch applied to data: 'PATCH', records (3-byte offset, 2-byte size
 -- and the bytes; size 0 is a run of 2-byte length and a fill byte), 'EOF'.
 -- A record past the end of data is an error: the patch is for another file.
@@ -249,13 +325,6 @@ build.menuIndexes = { ips = 1, tim = 7 }
 function build.menuFiles()
     local ips, tim = VP.readFile('main-menu/00001.ips'), VP.readFile('main-menu/00007.tim')
     if ips and tim then return { ips = ips, tim = tim } end
-end
-
--- The plain content of file i as an SLZ container's single chunk.
-local function singleChunk(member)
-    local chunks = VP.slz.chunks(build.bufferOf(member))
-    if #chunks ~= 1 then error('expected one SLZ chunk, found ' .. #chunks) end
-    return VP.slz.decode(chunks[1])
 end
 
 local function bcd(v) return math.floor(v / 10) * 16 + v % 10 end
@@ -385,10 +454,11 @@ function build.disc(iso, db, out, report, options)
         local entry = VP.globals.index.entries[i]
         local info = VP.globals.filemap[i]
         local kind = info and ((info.ftype == 'arcroom' and (info.ext == 'arm' or info.ext == 'sarc') and info.ext)
-            or (info.ftype == 'arcgfx' and info.ext == 'agx' and 'agx'))
+            or (info.ftype == 'arcgfx' and info.ext == 'agx' and 'agx') or (info.ftype == 'carc' and 'carc')
+            or (info.ftype == 'cscript' and 'cscript'))
         if entry and kind then
             local file = tostring(iso:open(entry.lba, entry.size * SECTOR, 'M2_FORM1'):read(entry.size * SECTOR))
-            local rebuild = (kind == 'arm' and build.room) or (kind == 'sarc' and build.sarc) or build.agx
+            local rebuild = kind == 'arm' and build.room or build[kind]
             local okR, bytes, problems = pcall(rebuild, file, db)
             if not okR then return nil, string.format('%s %d: %s', kind == 'arm' and 'room' or kind, i, tostring(bytes)) end
             if bytes then

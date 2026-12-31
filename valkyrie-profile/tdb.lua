@@ -29,6 +29,7 @@ function VP.tdb.effectiveBox(row, original)
         y = row.boxY or original.y,
         width = row.boxW or original.width,
         height = row.boxH or original.height,
+        cuts = original.cuts,
     }
 end
 
@@ -50,12 +51,24 @@ end
 
 -- Returns the problems that stop a review, and the notes that do not (pages
 -- that scroll). charset is the characters that have a glyph (the font
--- database when nil), style the script's control codes (VP.text).
+-- database when nil). box.cuts is set for a box that does not wrap: it shows
+-- box.width pixels of a line and drops the rest. style is the script's control codes (VP.text).
 function VP.tdb.fitProblems(tokens, box, lookup, charset, style)
     local problems, notes = {}, {}
     local widths, missing = VP.glyphs.measureTokens(tokens, lookup, style, charset)
     if missing > 0 then problems[#problems + 1] = missing .. ' characters have no glyph' end
-    local pages, tooWide = VP.glyphs.wrapPages(VP.glyphs.pagesFromTokens(tokens, lookup, style), box.width, charset)
+    local pages, tooWide = VP.glyphs.wrapPages(VP.glyphs.pagesFromTokens(tokens, lookup, style),
+        not box.cuts and box.width or nil, charset)
+    if box.cuts then
+        for p, page in ipairs(widths) do
+            for l, w in ipairs(page) do
+                if w > box.width then
+                    problems[#problems + 1] = string.format(
+                        'page %d, line %d is %d pixels wide: this box shows %d and cuts the rest, so break the line', p, l, w, box.width)
+                end
+            end
+        end
+    end
     if tooWide then
         problems[#problems + 1] = string.format('a word is wider than the box (%d px) and cannot wrap', box.width)
     end

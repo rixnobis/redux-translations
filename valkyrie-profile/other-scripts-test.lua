@@ -95,6 +95,26 @@ end
 if corpus then corpus:close() end
 check(lines > 10000 and bad == 0, string.format('%d lines through the edit text and back, %d wrong', lines, bad))
 
+-- The world map's dialogue box: every original line fits it, a line past its
+-- 256 pixels is refused as reviewed, and the names before it have no known box.
+do
+    local v = scripts.byPath[scripts.others[1]]
+    local extra, wide, known = v.extra, 0, 0
+    for i = 1, #extra.tokens do
+        if M.lineBox(extra, i).width then
+            known = known + 1
+            local _, _, problems = M.translationPreview(extra, i, {}, extra.tokens[i], v.lookup)
+            wide = wide + #problems
+        end
+    end
+    check(known == 23 and wide == 0, string.format('%d dialogue lines have a box and their original fits it (%d problems)', known, wide))
+    local e = M.loadEdit(extra, 114, v.lookup)
+    e.text, e.status = 'Freya\n「' .. ('Entends-tu '):rep(8) .. '{pause}', VP.tdb.status.reviewed
+    local result, message = M.save(extra, 114, e, assert(M.parse(extra, e)), 0, v.lookup)
+    check(result == 'error' and tostring(message):find('cuts the rest', 1, true) ~= nil, 'a line too long for it cannot be reviewed (' ..
+        tostring(message) .. ')')
+end
+
 -- What the list says before anything is saved.
 local before = assert(M.recap(M.db))
 check(#before.rooms == 1035 and before.total.slots == 3374, string.format('the rooms still count %d scripts and %d lines',
@@ -115,9 +135,13 @@ local function translate(path, edits)
             boxW = 200, boxH = 40 }
         check(r:find('^HTTP/1.1 303') ~= nil and r:find('saved=1', 1, true) ~= nil, name .. ' #' .. i .. ' is saved from the page')
         local page = get('p=edit&path=' .. encode(path) .. '&i=' .. i)
-        check(page:find(name .. ' #' .. i, 1, true) and not page:find('Fits the box', 1, true)
-            and page:find('it is not known here', 1, true) and not page:find('Override box', 1, true),
-            name .. ' #' .. i .. ': the page gives the name, says the box size is unknown and offers no box')
+        local known = M.lineBox(extra, i).width ~= nil
+        check(page:find(name .. ' #' .. i, 1, true) and not page:find('Override box', 1, true)
+            and (page:find('up to 256 pixels wide', 1, true) ~= nil) == known
+            and (known or not page:find('Fits the box', 1, true))
+            and (page:find('it is not known here', 1, true) ~= nil) == not known,
+            name .. ' #' .. i .. ': the page gives the name, offers no box and ' ..
+            (known and 'checks the size' or 'says the size is unknown'))
     end
     M.open(M.path)
     for i, text in pairs(edits) do

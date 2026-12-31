@@ -64,6 +64,21 @@ function M.originalBox(tb)
     return { x = tonumber(tb.x), y = tonumber(tb.y), width = tonumber(tb.width), height = tonumber(tb.height) }
 end
 
+-- Boxes of the scripts outside the rooms that are known, by script key. World
+-- map: the dialogue opener (executable 4796, 0x8003d638) fits the box to the
+-- text, up to 256 pixels and three lines. A longer line is cut at the edge, a
+-- fourth line scrolls (both seen in game, 2026-12-31).
+local dialogueBox = { x = 32, y = 24, width = 256, height = 42, cuts = true }
+local simpleBoxes = {
+    ['5abe593c1ba3a8f4'] = function(tag) return tag >= 300 and dialogueBox or nil end,
+}
+
+-- The original box of string i, as the fit check sees it (M.originalBox).
+function M.lineBox(extra, i)
+    local known = extra.simple and simpleBoxes[extra.key]
+    return known and known(extra.tags[i]) or M.originalBox(extra.textboxes[i])
+end
+
 require('tmodel').install(M, {
     open = function(path) return VP.tdb.open(path) end,
     -- An armed in-game preview follows the database the editor uses.
@@ -74,9 +89,9 @@ require('tmodel').install(M, {
     hash = function(extra, i) return VP.text.fnv1a64(extra.raw[i]) end,
     editable = function(tokens, lookup, extra) return VP.text.toEditable(tokens, lookup, extra and extra.style) end,
     parse = function(extra, text, charset) return VP.text.fromEditable(text, extra.style, charset) end,
-    originalBox = function(extra, i) return M.originalBox(extra.textboxes[i]) end,
+    originalBox = function(extra, i) return M.lineBox(extra, i) end,
     saveContext = function(extra, i, lookup) 
-        return { box = M.originalBox(extra.textboxes[i]), lookup = lookup, style = extra.style }
+        return { box = M.lineBox(extra, i), lookup = lookup, style = extra.style }
     end,
     defaultCharset = function() return VP.constants.font end,
     occurrences = function(extra, i) return M.occurrencesOf(extra, i) end,
@@ -95,10 +110,10 @@ if not os.getenv('VP_TDB') and not os.getenv('VP_TDB_URL') then M.loadConnection
 -- The original page as the game leaves it: window, pages.
 function M.originalPreview(ptrText, extra, i, lookup)
     local tb = extra.textboxes[i]
-    local ob = M.originalBox(tb)
+    local ob = M.lineBox(extra, i)
     local pages = VP.glyphs.pagesFromTokens(extra.tokens[i], lookup, extra.style)
-    local window = not M.placeholderBox(tb) and VP.glyphs.parse(ptrText) or nil
-    return window, VP.glyphs.scrollPages((VP.glyphs.wrapPages(pages, ob.width)), ob.height)
+    local window = ob.cuts and ob or not M.placeholderBox(tb) and VP.glyphs.parse(ptrText) or nil
+    return window, VP.glyphs.scrollPages((VP.glyphs.wrapPages(pages, not ob.cuts and ob.width or nil)), ob.height)
 end
 
 -- The translation in its (possibly overridden) box: window, pages (wrapped,
@@ -108,7 +123,8 @@ function M.translationPreview(extra, i, e, tokens, lookup)
     local row = e.override and { boxX = e.boxX, boxY = e.boxY, boxW = e.boxW, boxH = e.boxH } or nil
     local head = M.windowHead(tb, row)
     local window = head and VP.glyphs.windowGeometry(head) or nil
-    local box = VP.tdb.effectiveBox(row or {}, M.originalBox(tb))
+    local box = VP.tdb.effectiveBox(row or {}, M.lineBox(extra, i))
+    if box.cuts then window = box end
     local problems, notes, wrapped = VP.tdb.fitProblems(tokens, box, lookup, M.charset(), extra.style)
     local unknown = not box.width and not box.height and 'size' or not box.width and 'width' or
         not box.height and 'height'
