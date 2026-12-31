@@ -79,7 +79,7 @@ local db = VP.tdb.open(dbPath)
 local lookup = resolveFont(extra.font)
 local translated, rows = 0, {}
 for i = extra.first, #extra.tokens do
-    local ed = VP.text.toEditable(extra.tokens[i], lookup, 'primary')
+    local ed = VP.text.toEditable(extra.tokens[i], lookup, 'menu')
     local new = EXACT[ed]
     if not new then
         for _, s in ipairs(SUBSTR) do
@@ -90,7 +90,7 @@ for i = extra.first, #extra.tokens do
         translated = translated + 1
         rows[i] = new
         if not red then
-            local toks = assert(VP.text.fromEditable(new, 'primary'))
+            local toks = assert(VP.text.fromEditable(new, 'menu'))
             assert(db:put({ key = extra.key, idx = i, tokens = toks, status = VP.tdb.status.draft, author = 'test',
                             srcHash = VP.text.fnv1a64(extra.raw[i]) }, 0))
         end
@@ -149,13 +149,13 @@ if e then
         local sf, ff = Support.File.buffer(), Support.File.buffer()
         sf:write(script)
         ff:write(font)
-        local _, rextra = extract_simple_script('rebuilt', sf, ff, 'primary')
+        local _, rextra = extract_simple_script('rebuilt', sf, ff, 'menu')
         local rlookup = resolveFont(rextra.font)
         for i = 1, p.n do
             local a = p.text:sub(p.offsets[i] + 1, p.offsets[i + 1])
             local b = o.text:sub(o.offsets[i] + 1, o.offsets[i + 1])
             if rows[i] then
-                local got = VP.text.toEditable(rextra.tokens[i], rlookup, 'primary')
+                local got = VP.text.toEditable(rextra.tokens[i], rlookup, 'menu')
                 check(got == rows[i], 'string ' .. i .. ' reads back as ' .. rows[i] .. ' (got ' .. got .. ')')
             elseif a == b then
                 same2 = same2 + 1

@@ -409,6 +409,8 @@ local function editPage(path, i, e, message, conflict)
     return html('200 OK', name .. ' #' .. i, {
         H.h1 { about and name or path, ' #', i },
         about and H.p { about, ' ', H.span { class = 'dim', path } } or false,
+        VP.text.toEditable(extra.tokens[i], lookup, extra.style):find('空欄') and H.p { class = 'yellow',
+            'An unused line of the Japanese original ("empty"): it needs no translation.' } or false,
         header(at(i)),
         nav,
         conflictBlock,

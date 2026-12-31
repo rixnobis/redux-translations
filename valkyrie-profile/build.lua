@@ -138,7 +138,7 @@ function build.sarc(file, db)
             if font then
                 local saved = VP.preview.db
                 VP.preview.db = db
-                local entry = VP.preview.patched(chunks[1], font, 'simple')
+                local entry = VP.preview.patched(chunks[1], font, 'simple', 'menu')
                 VP.preview.db = saved
                 if entry.error then error('script ' .. entry.key .. ': ' .. entry.error) end
                 if entry.script then

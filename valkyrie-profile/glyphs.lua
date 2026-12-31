@@ -234,9 +234,9 @@ function VP.glyphs.measure(tokens, font, set, style)
 end
 
 -- Pages of a token list, each a list of line strings, laid out the way parse
--- lays out the rendered text: code 0 ends a line, code 1 ends a page, and in the
--- primary style <st rep="N"/>X<rrep/> on one line becomes the first character
--- of X repeated N times. Other codes draw nothing. Tokens are either { g = n },
+-- lays out the rendered text: code 0 ends a line, code 1 ends a page (not in the
+-- menu style), and in the primary style <st rep="N"/>X<rrep/> on one line becomes
+-- the first character of X repeated N times. Other codes draw nothing. Tokens are either { g = n },
 -- resolved through lookup (the script font, glyph index -> character), or
 -- { ch = c }, a character of the font database, as in a translation.
 function VP.glyphs.pagesFromTokens(tokens, lookup, style)
@@ -255,7 +255,7 @@ function VP.glyphs.pagesFromTokens(tokens, lookup, style)
             if ch and ch ~= '<??>' then line[#line + 1] = ch end
         elseif t.c == 0 then
             endLine()
-        elseif t.c == 1 then
+        elseif t.c == 1 and style ~= 'menu' then
             endLine()
             pages[#pages + 1] = page
             page = {}

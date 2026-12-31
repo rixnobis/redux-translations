@@ -95,7 +95,8 @@ function VP.tags.scopeText()
     if not c then return 'Counts not generated (run tag-counts-gen.lua with a disc).' end
     return string.format('Counts: room scripts of %s, %d distinct scripts (%d rooms), %d strings; ' ..
         '"strings" is how many strings use the tag at least once. The world map and Sacred Phase scripts have codes of ' ..
-        'their own, written {cN}, which are not in this list.', c.disc, c.scripts, c.rooms, c.strings)
+        'their own, written {cN}, which are not in this list. The menus have only {clr N}, the colour of the letters after it, ' ..
+        'with other numbers than in the rooms.', c.disc, c.scripts, c.rooms, c.strings)
 end
 
 -- Redux's Lua ImGui has no TextWrapped (a printf-style function).
