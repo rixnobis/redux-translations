@@ -19,6 +19,11 @@
 -- also dies once Lua collects garbage, so collection waits that long too.
 
 local base = ...
+-- Opened a second time: the one that runs goes on, with the address of this zip.
+if VP_SCENE then
+    VP_SCENE.base = base
+    return
+end
 local ffi = require('ffi')
 
 local FIELD_OP = 0x800715d8 -- the script interpreter reading an opcode, v0 = where from
@@ -38,7 +43,7 @@ local JUMP, CAVE = 0x801fe800, 0x801fe900
 local GIVE_UP = 900
 local BOOT_LIMIT = 60 * 240
 
-local scene = { state = 'waiting', frame = 0, asked = 0, n = 0 }
+local scene = { base = base, state = 'waiting', frame = 0, asked = 0, n = 0 }
 -- For the console and for tests.
 VP_SCENE = scene
 
@@ -312,7 +317,7 @@ local function ask()
     local now = os.time()
     if now == scene.asked then return end
     scene.asked, scene.waiting = now, true
-    Support.File.httpRequest({ method = 'GET', url = base .. '&p=scene&n=' .. scene.n .. '&s=' .. scene.state, timeout = 10000 },
+    Support.File.httpRequest({ method = 'GET', url = scene.base .. '&p=scene&n=' .. scene.n .. '&s=' .. scene.state, timeout = 10000 },
         function(status, body, err)
             scene.waiting = nil
             if err or status ~= 200 then
