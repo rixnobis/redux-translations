@@ -29,18 +29,25 @@ file:close()
 refused({ other }, 'other.bin', 'another file is refused')
 
 -- The first disc with one byte of its index changed, and one cut short.
+local whole = 310565
 local track = us1:gsub('%.cue$', '.bin')
 local function copy(sectors, change)
     local from, to = io.open(track, 'rb'), io.open(other, 'wb')
     local head = from:read(400 * 2352)
     if change then head = head:sub(1, change) .. string.char((head:byte(change + 1) + 1) % 256) .. head:sub(change + 2) end
     to:write(head)
-    for _ = 400, sectors - 1, 1000 do to:write(from:read(1000 * 2352)) end
+    for _ = 400, sectors - 1, 1000 do to:write(from:read(1000 * 2352) or '') end
     from:close()
     to:close()
 end
-copy(1400, 151 * 2352 + 24 + 10)
+copy(whole, 151 * 2352 + 24 + 10)
 refused({ other }, 'mal copi', 'a changed disc is refused')
+copy(whole)
+local which = player.check(other)
+check(which == 1, 'the same copy without the change is taken')
+local size = io.open(other, 'rb'):seek('end')
+player.make(other)
+check(not player.work and player.errors[1] and io.open(other, 'rb'):seek('end') == size, 'and is not written over: ' .. tostring(player.errors[1]))
 copy(200400)
 refused({ other }, 'mal copi', 'a disc that was cut short is refused')
 os.remove(other)

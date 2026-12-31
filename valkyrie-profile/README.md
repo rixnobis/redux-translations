@@ -62,8 +62,9 @@ font, mixed with control codes (`text.lua`, documented in `tags.lua`). The
   both discs that never asks to change them (`build-discs-test.lua`); it needs
   an 80-minute disc to burn.
 - `player.lua` is the window for players, in French: it takes the two USA discs and
-  makes that one image. It refuses any other file, and a disc that isn't the retail
-  one, before it writes anything. `tools/make-player-zip.sh <font-database.lua>
+  makes that one image. It refuses any other file, and a disc whose executable,
+  index or length isn't the retail one's, before it writes anything. It needs the
+  file dialogs of pcsx-redux/pcsx-redux#3165. `tools/make-player-zip.sh <font-database.lua>
   <translation.sqlite> <out.zip> [main-menu-dir]` puts it in a zip with the text of
   the translation, without its history or anybody's name. In the browser build of
   Redux, the discs are picked and the image is saved with the browser's own dialogs.

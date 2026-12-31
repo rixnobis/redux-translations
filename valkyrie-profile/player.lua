@@ -38,10 +38,13 @@ local texts = {
     region = "c'est la version japonaise de Valkyrie Profile (disque %d). Il faut la version américaine.",
     changed = "c'est bien le disque %d, mais il a été modifié ou mal copié. Il faut une copie du disque d'origine.",
     failed = "L'image n'a pas pu être fabriquée : %s",
+    source = "%s est un de vos disques d'origine. Choisissez un autre nom pour l'image.",
+    readonly = "%s ne peut pas être écrit. Choisissez un autre nom ou un autre dossier.",
 }
 local save = 'Valkyrie Profile (FR)'
 
--- The retail discs, by a hash of the executable and the index.
+-- The retail discs, by a hash of the executable and the index. The rest of a disc
+-- is only looked at when it is used: hashing all of it takes minutes from Lua.
 local retail = { '7dc33001c8a889b9', '94fcd055ad4302f9' }
 
 local function plain(iso, lba, sectors) return tostring(iso:open(lba, sectors * 2048, 'M2_FORM1'):read(sectors * 2048)) end
@@ -105,9 +108,28 @@ local function openTranslation()
     end
 end
 
+local function cueOf(path) return (path:gsub('%.[^./\\]*$', '')) .. '.cue' end
+
+-- Whether the image can't go to path, and why.
+local function refusal(path)
+    for _, name in ipairs({ path, cueOf(path) }) do
+        local there = io.open(name, 'rb')
+        if there then
+            there:close()
+            if player.check(name) then return texts.source:format(nameOf(name)) end
+        end
+        local file = io.open(name, 'ab')
+        if not file then return texts.readonly:format(nameOf(name)) end
+        file:close()
+        if not there then os.remove(name) end
+    end
+end
+
 -- Makes the image in steps, one for each time the coroutine is resumed.
 function player.make(path)
     if not path:lower():match('%.bin$') then path = path .. '.bin' end
+    player.state, player.errors = nil, { refusal(path) }
+    if #player.errors > 0 then return end
     player.state, player.share, player.path = 'text', 0, path
     player.work = coroutine.create(function()
         local db, close = openTranslation()
@@ -141,8 +163,6 @@ function player.step()
     if not ok then player.errors = { texts.failed:format(tostring(err)) } end
     return ok
 end
-
-local function cueOf(path) return (path:gsub('%.[^./\\]*$', '')) .. '.cue' end
 
 function player.play()
     PCSX.CDRom.setIso(cueOf(player.path))
