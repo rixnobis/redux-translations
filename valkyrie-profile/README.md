@@ -28,6 +28,7 @@ font, mixed with control codes (`text.lua`, documented in `tags.lua`). The
 
 ## The files
 
+- `boot.lua` sets up what every other file needs to load.
 - `browser.lua` loads everything else and draws the disc browser;
   `autoexec.lua` is what the zip runs when mounted.
 - `vfs.lua` is the lazy tree of the disc; `arcgfx.lua`, `carc.lua`,
@@ -60,6 +61,14 @@ font, mixed with control codes (`text.lua`, documented in `tags.lua`). The
   `preview-simple-ingame-test.lua`. With USA disc 2 it writes one image of
   both discs that never asks to change them (`build-discs-test.lua`); it needs
   an 80-minute disc to burn.
+- `player.lua` is the window for players, in French: it takes the two USA discs and
+  makes that one image. It refuses any other file, and a disc whose executable,
+  index or length isn't the retail one's, before it writes anything. It needs the
+  file dialogs of pcsx-redux/pcsx-redux#3165. `tools/make-player-zip.sh <font-database.lua>
+  <translation.sqlite> <out.zip> [main-menu-dir]` puts it in a zip with the text of
+  the translation, without its history or anybody's name. In the browser build of
+  Redux, the discs are picked and the image is saved with the browser's own dialogs.
+  `player-test.lua` runs all of it without the window.
 - `jp.lua` and `jpmatch.lua` show the Japanese script beside the English one
   when a Japanese disc is given.
 - `images.lua`, `sounds.lua` and `loadlog.lua` are viewers and a file load
