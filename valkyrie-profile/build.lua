@@ -426,8 +426,8 @@ local function onlyOnDisc2(disc2, entries)
     return files
 end
 
--- Builds the disc. Returns true, the number of rooms rebuilt and a line on the
--- size of the image, or nil and an error. report (optional) is called with one
+-- Builds the disc. Returns true, the number of rooms rebuilt, a line on the
+-- size of the image and its sectors, or nil and an error. report (optional) is called with one
 -- line per rebuilt room and per menu file. options.menu overrides
 -- build.menuFiles() ({ips=, tim=}, or false for no menu change);
 -- options.disc2 is USA disc 2 (PCSX.openIso), for one image of both discs;
@@ -583,7 +583,7 @@ function build.disc(iso, db, out, report, options)
     -- Landing zone past the end of the volume for the drive's seeks.
     local blank = string.rep('\0', SECTOR)
     for _ = 1, TAIL_PAD do builder:writeSector(blank) end
-    return true, roomCount, summary
+    return true, roomCount, summary, length
 end
 
 -- Writes path (a .bin) and a .cue beside it. Returns a line saying what was
@@ -591,10 +591,19 @@ end
 function build.write(iso, db, path, report, options)
     local out = Support.File.open(path, 'TRUNCATE')
     if out:failed() then return nil, 'cannot write ' .. path end
-    local okD, ok, n, summary = pcall(build.disc, iso, db, out, report, options)
+    local okD, ok, n, summary, length = pcall(build.disc, iso, db, out, report, options)
     out:close()
     if not okD then ok, n = nil, ok end
     if not ok then return nil, 'build failed: ' .. tostring(n) end
+    -- The builder doesn't say when the disk is full.
+    local written = io.open(path, 'rb')
+    local size = written and written:seek('end')
+    if written then written:seek('set', (length - 1) * 2352) end
+    local last = written and written:read(12)
+    if written then written:close() end
+    if size ~= length * 2352 or last ~= '\0' .. ('\255'):rep(10) .. '\0' then
+        return nil, 'not all of the image could be written, is there room for it?'
+    end
     local name = path:match('[^/\\]+$')
     local cuePath = path:gsub('%.[^./\\]*$', '') .. '.cue'
     local cue = io.open(cuePath, 'w')
