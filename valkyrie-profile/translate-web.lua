@@ -453,6 +453,7 @@ local function editPage(path, i, e, message, conflict)
                 },
                 message and H.p { class = message.class, message.text } or false,
                 fit,
+                W.scene and W.scene(path, i) or false,
                 H.div { class = 'pages',
                     H.div { H.h3 'Original page', pagesBlock(origWindow, origPages) },
                     jps and H.div { H.h3 'Japanese page', pagesBlock(jps.window, jps.pages, 'JP') } or false,

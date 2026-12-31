@@ -7,7 +7,8 @@
 -- Env: VP_TDB (the sqlite file common/serve.lua serves as TDB_DB), TDB_TOKENS
 -- (the same auth.lua tokens file); optional VP_DISC_US2 (the other US disc,
 -- for the per-disc recap) and VP_DISC_JP (a Japanese disc 1, for the
--- Japanese pane). Every request needs a token: the page asks
+-- Japanese pane), VP_PUBLIC (the address of the view as a translator's
+-- emulator reaches it, for scene.lua). Every request needs a token: the page asks
 -- for it once and keeps it in a cookie, or a client sends it as a Bearer
 -- Authorization header. Every save is stamped with the token's name, whatever
 -- the form says. The view answers at /api/v1/lua/vp; as with serve.lua, the
@@ -19,13 +20,17 @@ assert(os.getenv('VP_TDB'), 'VP_TDB is not set')
 local tokens = assert(os.getenv('TDB_TOKENS'), 'TDB_TOKENS is not set')
 Support.extra.dofile(here .. 'browser.lua')
 
-local auth = require('auth').open(tokens)
+local authModule = require 'auth'
+local auth = authModule.open(tokens)
+local scene = require 'vp.scene'
 local web = require 'web'
 local H = PCSX.Html
 local W, M = VP.tweb, VP.tmodel
 local BASE = '/api/v1/lua/vp'
 local COOKIE = 'vptoken'
+local PUBLIC = os.getenv('VP_PUBLIC') or 'https://translate.grumpycoder.net' .. BASE
 W.shared = 'shared server'
+W.scene = scene.block
 
 local function header(request, name)
     for k, v in pairs(request.headers or {}) do
@@ -77,8 +82,16 @@ PCSX.WebServer.Handlers['vp'] = function(request)
     if q.p == 'logout' then
         return web.response('303 See Other', '', { Location = BASE, ['Set-Cookie'] = cookie('', 0) })
     end
+    -- The translator's emulator asks for the scene to play with a ticket of its own.
+    local r = scene.withTicket(authModule, auth, q)
+    if r then return r end
     local name = who(request)
     if not name then return loginPage('401 Unauthorized') end
+    if q.p == 'scene-zip' or q.p == 'play' and request.method == 'POST' then
+        local form = request.method == 'POST' and web.parseForm(request.body or '') or {}
+        r = scene.signedIn(authModule, auth, name, PUBLIC, q, form)
+        if r then return r end
+    end
     -- The handler runs to completion before the next request, so the author
     -- set here belongs to this request only.
     if request.method == 'POST' and request.body then
@@ -94,10 +107,10 @@ PCSX.WebServer.Handlers['vp'] = function(request)
     end
     local saved = M.author
     M.author = name
-    local ok, r = pcall(handle, request)
+    local ok, page = pcall(handle, request)
     M.author = saved
-    if not ok then error(r) end
-    return r
+    if not ok then error(page) end
+    return page
 end
 
 -- The script index takes 20 s or so; build it now rather than on the first page.

@@ -51,6 +51,12 @@ font, mixed with control codes (`text.lua`, documented in `tags.lua`). The
   and menu text, such as the difficulty screen), from the database and patches
   it into RAM when the game loads it, so a translation shows in game with no
   disc rebuild. `preview-simple-ingame-test.lua` plays the difficulty screen.
+- `scene.lua` puts "Play this scene" on the web page of `serve-web.lua`: a click
+  plays the line's scene in the translator's own emulator, with the saved
+  translation in it. The emulator can be Redux in the browser, with USA disc 1;
+  `scene-client.lua` runs there and starts the game, goes to the scene and puts
+  the text in. `scenes.txt` says how each room text is reached: 2475 of them,
+  worked out from the room scripts. `scene-test.lua` tests the page's side.
 - `build.lua` writes a new disc through `PCSX.isoBuilder`: every file stays
   where the retail disc has it, each archive with text (`.arm`, `.sarc`, `.agx`,
   `.carc`, `.script`) the database changes is rebuilt and written in the space the changed files leave, then after
