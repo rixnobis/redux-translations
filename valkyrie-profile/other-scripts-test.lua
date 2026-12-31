@@ -73,6 +73,7 @@ local function json(str)
 end
 
 local seen, lines, bad = {}, 0, 0
+local colours, pages, rebuilt = 0, 0, 0
 for _, path in ipairs(scripts.others) do
     local v = scripts.byPath[path]
     local ptrs = assert(VP.vfs.ptrs(v))
@@ -80,10 +81,20 @@ for _, path in ipairs(scripts.others) do
     v.lookup = resolveFont(extra.font)
     if not seen[extra.key] then
         seen[extra.key] = true
+        if extra.style == 'menu' then
+            local rows = {}
+            for i = extra.first, #ptrs do rows[i] = { tokens = extra.tokens[i] } end
+            local original = tostring(v.script:readAt(v.script:size(), 0))
+            rebuilt = rebuilt + (VP.preview.rebuildSimple(original, rows, 'menu') == original and 1 or 0)
+        end
         for i = extra.first, #ptrs do
             lines = lines + 1
             local e = M.loadEdit(extra, i, v.lookup)
             if corpus then corpus:write(json(e.text), '\n') end
+            if extra.style == 'menu' then
+                for _ in e.text:gmatch('{clr %d+}') do colours = colours + 1 end
+                if e.text:find('{new}', 1, true) then pages = pages + 1 end
+            end
             local tokens, err = M.parse(extra, e)
             if not tokens or not sameTokens(extra.tokens[i], tokens, v.lookup) then
                 bad = bad + 1
@@ -94,6 +105,18 @@ for _, path in ipairs(scripts.others) do
 end
 if corpus then corpus:close() end
 check(lines > 10000 and bad == 0, string.format('%d lines through the edit text and back, %d wrong', lines, bad))
+
+check(colours > 300 and pages == 0, string.format('%d colours in the menus, %d lines with a new page', colours, pages))
+check(rebuilt == 13, rebuilt .. ' menu scripts are the same bytes again when nothing is translated')
+do
+    local menu = { style = 'menu' }
+    local t = assert(VP.text.fromEditable('{clr 7}A\nB', 'menu'))
+    check(VP.text.encodeTokens({ t[1] }, 'menu') == '\129\128\7', 'a colour is code 1 and one byte')
+    check(VP.text.fromEditable('{new}\nA', 'menu') == nil, 'a menu line has no new page')
+    check(#VP.glyphs.pagesFromTokens(t, nil, menu.style) == 1, 'and is one page')
+    check(not M.styled(assert(VP.text.fromEditable('A{new}\nB', 'primary')), 'primary')
+        and M.styled(assert(VP.text.fromEditable('A{new}\nB', 'primary')), 'primary', 'menu'), "a room's new page doesn't go into a menu")
+end
 
 -- The world map's dialogue box: every original line fits it, a line past its
 -- 256 pixels is refused as reviewed, and the names before it have no known box.

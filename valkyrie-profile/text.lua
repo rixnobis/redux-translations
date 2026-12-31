@@ -20,13 +20,15 @@ VP.text = VP.text or {}
 
 -- Number of argument bytes each special code reads, per script style. Codes not
 -- listed read none. 'primary' is the room-script dictionary, 'secondary' the
--- carc one.
+-- carc one, 'menu' the one of the title and menu text (.sarc). There, code 1 is
+-- the colour of the letters after it, and in the other two a new page.
 VP.text.argBytes = {
     primary = { [3] = 1, [4] = 1, [6] = 2, [7] = 1, [8] = 1, [12] = 2, [14] = 1, [17] = 2, [19] = 2 },
     secondary = {
         [3] = 1, [5] = 1, [7] = 1, [8] = 1, [9] = 1, [12] = 1, [13] = 1, [14] = 1, [15] = 1, [21] = 1,
         [20] = 2,
     },
+    menu = { [1] = 1 },
 }
 
 local function argCount(style, code)
@@ -170,16 +172,24 @@ local function renderSpecial2(code, a)
     return '<uk c="' .. code .. '"/>', ''
 end
 
+-- Same, in the menu style.
+local function renderSpecial3(code, a)
+    if code == 0 then return '\n', '\n' end
+    if code == 1 then return '<st clr="' .. a[1] .. '"/>', '' end
+    return '<uk c="' .. code .. '"/>', ''
+end
+
 -- Renders one token. Returns (xml_fragment, raw_text) where raw_text is the
 -- plain visible text only (used for textbox association), and xml_fragment may
 -- include special-code tags.
 --
 -- `lookup` is an integer-indexed table mapping glyph indices to character strings.
--- `style` is either 'primary' (room scripts, default) or 'secondary' (carc-style).
+-- `style` is 'primary' (room scripts, default), 'secondary' (carc-style) or 'menu'.
 function VP.text.renderToken(tok, lookup, style)
     if tok.z then return '<ZERO>', '' end
     if tok.c then
         if style == 'secondary' then return renderSpecial2(tok.c, tok.args) end
+        if style == 'menu' then return renderSpecial3(tok.c, tok.args) end
         return renderSpecial(tok.c, tok.args)
     end
     local l = lookup[tok.g]
@@ -201,7 +211,7 @@ end
 
 -- Editable text form of a token list, for the translation editor. Characters
 -- are written as themselves, with { and } doubled. Code 0 is a newline, code 1
--- is {new} followed by a newline, and every other code is a {tag}: the named
+-- is {new} followed by a newline (not in the menu style), and every other code is a {tag}: the named
 -- ones below, {cN a b ...} for the rest. A glyph with no character in the font
 -- is {g N}, and the 0 inside a simple-script range {zero}.
 local tagNames = {
@@ -210,11 +220,13 @@ local tagNames = {
         [17] = 'delay', [18] = 'ssync', [19] = 'port',
     },
     secondary = { [2] = 'pause' },
+    menu = { [1] = 'clr' },
 }
 -- Tags that stand for a code with fixed arguments.
 local tagAliases = {
     primary = { rspd = { 3, { 255 } }, rrep = { 7, { 1 } }, rsiz = { 8, { 1 } }, dport = { 19, { 255, 255 } } },
     secondary = {},
+    menu = {},
 }
 
 VP.text.tagNames, VP.text.tagAliases = tagNames, tagAliases
@@ -234,11 +246,11 @@ end
 
 -- The tag name a code token gets in the editable form, without its arguments
 -- (an alias such as dport when the arguments match one): nil for code 0 (a
--- newline) and code 1 ({new}).
+-- newline), and 'new' for a new page.
 function VP.text.tagName(tok, style)
     style = style or 'primary'
     if tok.c == 0 then return nil end
-    if tok.c == 1 then return 'new' end
+    if tok.c == 1 and style ~= 'menu' then return 'new' end
     return (tagFor(tok, style):match('^%S+'))
 end
 
@@ -253,7 +265,7 @@ function VP.text.toEditable(tokens, lookup, style)
             s = '{zero}'
         elseif t.c == 0 then
             s = '\n'
-        elseif t.c == 1 then
+        elseif t.c == 1 and style ~= 'menu' then
             s = '{new}\n'
         elseif t.c then
             s = '{' .. tagFor(t, style) .. '}'
@@ -311,7 +323,7 @@ function VP.text.fromEditable(text, style, charset)
                 args[i] = n
             end
             local tok
-            if name == 'new' then
+            if name == 'new' and style ~= 'menu' then
                 tok = { c = 1, args = {} }
             elseif name == 'zero' then
                 tok = { z = true }
@@ -334,7 +346,7 @@ function VP.text.fromEditable(text, style, charset)
             tokens[#tokens + 1] = tok
             pos = close + 1
             -- The newline written after {new} belongs to it.
-            if tok.c == 1 and text:sub(pos, pos) == '\n' then pos = pos + 1 end
+            if tok.c == 1 and style ~= 'menu' and text:sub(pos, pos) == '\n' then pos = pos + 1 end
         else
             local ch = text:match('^[%z\1-\127\194-\244][\128-\191]*', pos)
             if not ch then return nil, 'Invalid UTF-8', pos end

@@ -47,7 +47,7 @@ local dbPath = os.tmpname()
 local db = VP.tdb.open(dbPath)
 local n = 0
 for i = extra.first, #extra.tokens do
-    local ed = VP.text.toEditable(extra.tokens[i], lookup, 'primary')
+    local ed = VP.text.toEditable(extra.tokens[i], lookup, 'menu')
     local new = EXACT[ed]
     if not new then
         for _, s in ipairs(SUBSTR) do
@@ -56,7 +56,7 @@ for i = extra.first, #extra.tokens do
     end
     if new then
         n = n + 1
-        local toks = assert(VP.text.fromEditable(new, 'primary'))
+        local toks = assert(VP.text.fromEditable(new, 'menu'))
         assert(db:put({ key = extra.key, idx = i, tokens = toks, status = VP.tdb.status.draft, author = 'test',
                         srcHash = VP.text.fnv1a64(extra.raw[i]) }, 0))
     end

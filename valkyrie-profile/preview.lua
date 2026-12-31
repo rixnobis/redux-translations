@@ -49,7 +49,7 @@ preview.sites = {
         font = { alloc = 0x8006bdf4, done = 0x8006be14, ptr = 0x8007f1d8 },
     },
     {
-        name = 'sarc, tags 4 and 7 (title and menu executable 1)', fontFrom = 'member', kind = 'simple',
+        name = 'sarc, tags 4 and 7 (title and menu executable 1)', fontFrom = 'member', kind = 'simple', style = 'menu',
         script = { alloc = 0x8003cd58, done = 0x8003cd78, ptr = 0x8005e3f8 },
         font = { alloc = 0x8003cd94, done = 0x8003cdb4, ptr = 0x8005e400 },
     },
@@ -137,7 +137,8 @@ end
 
 -- Rebuilds a simple script: the strings with a row are encoded from its
 -- tokens, with the terminator the original range had, the others are copied.
--- style is the script's control codes, 'secondary' for a .carc's (VP.text).
+-- style is the script's control codes, 'secondary' for a .carc's and 'menu' for
+-- a .sarc's (VP.text).
 function preview.rebuildSimple(original, rows, style)
     style = style or 'primary'
     local p = preview.parseSimple(original)
@@ -405,7 +406,7 @@ local function onMalloc()
                 local script, size = decodeChunk(chunk0)
                 local fontAt = fontChunkOf(site, chunk0)
                 local font, fontSize = decodeChunk(fontAt)
-                local entry = preview.patched(script, font, site.kind)
+                local entry = preview.patched(script, font, site.kind, site.style)
                 if entry.error then note('script ' .. entry.key .. ': not patched, ' .. entry.error) end
                 if not entry.script then return end
                 pending = { site = site, entry = entry, script = script, size = size, font = font, fontSize = fontSize,

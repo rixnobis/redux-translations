@@ -187,7 +187,7 @@ containers.arcroom = function(node, file)
         pairScripts(children, function(c)
             if c.tag == 4 then return { 'script', 'font' } end
             if c.tag == 7 then return { 'font' } end
-        end, function(s, f) return simpleScriptViewer(s, f, 'primary') end)
+        end, function(s, f) return simpleScriptViewer(s, f, 'menu') end)
     end
     return children
 end
