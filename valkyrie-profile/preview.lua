@@ -173,12 +173,13 @@ end
 
 -- Rebuilds a script with translations. kind is 'room' (the default) or
 -- 'simple': the caller knows which loader the script came from, and no length
--- check can tell the two layouts apart for certain. rows maps a pointer index
+-- check can tell the two layouts apart for certain. style is a simple script's
+-- control codes (rebuildSimple). rows maps a pointer index
 -- to a row ({ tokens, boxX, boxY, boxW, boxH }). Returns the new script and a
 -- list of problems (box overrides that could not be applied); errors on
 -- anything that would make the script unloadable.
-function preview.rebuild(original, rows, kind)
-    if kind == 'simple' then return preview.rebuildSimple(original, rows) end
+function preview.rebuild(original, rows, kind, style)
+    if kind == 'simple' then return preview.rebuildSimple(original, rows, style) end
     if kind ~= nil and kind ~= 'room' then error('unknown script kind ' .. tostring(kind)) end
     local p = preview.parse(original)
     local problems = {}
@@ -338,8 +339,8 @@ end
 -- The patch for a room's original script and font, read from the database
 -- every time the room loads, so a save shows the next time the room is entered:
 -- { key, n, script, font, added, problems, error }, script nil when nothing applies.
--- kind is preview.rebuild's.
-function preview.patched(script, font, kind)
+-- kind and style are preview.rebuild's.
+function preview.patched(script, font, kind, style)
     local key = VP.text.fnv1a64(script)
     local entry = { key = key, n = 0 }
     local db = preview.db
@@ -349,7 +350,7 @@ function preview.patched(script, font, kind)
     if n == 0 then return entry end
     local ok, err = pcall(function()
         local resolved, newFont, added = preview.resolveChars(rows, font, db.charset and db:charset())
-        local bytes, problems = preview.rebuild(script, resolved, kind)
+        local bytes, problems = preview.rebuild(script, resolved, kind, style)
         entry.script, entry.font, entry.added, entry.problems = bytes, newFont, added, problems
     end)
     if not ok then entry.error = tostring(err) end

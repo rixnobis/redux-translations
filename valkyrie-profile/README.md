@@ -44,15 +44,15 @@ font, mixed with control codes (`text.lua`, documented in `tags.lua`). The
   ImGui tab) and `translate-web.lua` (the web page, with `../common/web.lua` and
   `../common/rich-text.js`). The web page also lists the scripts outside the
   rooms (world map, Sacred Phase, menus, battle), under the names in
-  `translate-model.lua`; their box sizes are not known, and it says so.
+  `translate-model.lua`; most of their box sizes are not known, and it says so.
   `glyph-editor.lua` and `translate-web-glyphs.lua` are the glyph editors.
 - `preview.lua` rebuilds a room script, or the script of a `.sarc` (the title
   and menu text, such as the difficulty screen), from the database and patches
   it into RAM when the game loads it, so a translation shows in game with no
   disc rebuild. `preview-simple-ingame-test.lua` plays the difficulty screen.
 - `build.lua` writes a new disc through `PCSX.isoBuilder`: every file stays
-  where the retail disc has it, each room archive and `.sarc` the database
-  changes is rebuilt and written in the space the changed files leave, then after
+  where the retail disc has it, each archive with text (`.arm`, `.sarc`, `.agx`,
+  `.carc`, `.script`) the database changes is rebuilt and written in the space the changed files leave, then after
   the end of `VALKYRIE.BIN`, and its index entry is pointed there. `build-test.lua` and `build-simple-test.lua` build one and
   read it back; `preview-ingame-test.lua` with `VP_INGAME_BUILT=1` plays
   `build-test.lua`'s disc to the room 3613 line, and the index 6 disc of

@@ -75,6 +75,6 @@ function extract_simple_script(fname, script, font, style)
 
     return ptrsContents, {
         tokens = tokens, raw = raw, font = fontData, first = first, style = style,
-        key = VP.text.scriptKey(script), textboxes = {}, simple = true,
+        key = VP.text.scriptKey(script), textboxes = {}, simple = true, tags = unks,
     }
 end

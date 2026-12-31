@@ -84,17 +84,15 @@ local function roomScriptViewer(script, font, index, region)
     return viewer, logicViewer, VP.translate.viewer(viewer)
 end
 
--- translatable: the script is one the preview and the build rewrite (a .sarc's),
--- so it gets a Translate tab like a room script.
-local function simpleScriptViewer(script, font, style, translatable)
+-- A script outside the rooms, with its Translate tab. style is its control codes (VP.text).
+local function simpleScriptViewer(script, font, style)
     local viewer = { name = 'Script', first = 1, script = script, fontFile = font }
     viewer.load = function()
         local ptrs, extra = extract_simple_script('script', script, font, style)
         viewer.extra = extra
         return ptrs
     end
-    if translatable then return viewer, VP.translate.viewer(viewer) end
-    return viewer
+    return viewer, VP.translate.viewer(viewer)
 end
 
 -- Pairs scripts with fonts across the entries of one archive, the same way the
@@ -189,7 +187,7 @@ containers.arcroom = function(node, file)
         pairScripts(children, function(c)
             if c.tag == 4 then return { 'script', 'font' } end
             if c.tag == 7 then return { 'font' } end
-        end, function(s, f) return simpleScriptViewer(s, f, 'primary', true) end)
+        end, function(s, f) return simpleScriptViewer(s, f, 'primary') end)
     end
     return children
 end
@@ -209,7 +207,7 @@ containers.arcgfx = function(node, file)
         local f1 = c.tag & 0xffffff00
         if f1 == 0x00300900 then return { 'script' } end
         if f1 == 0x00300800 then return { 'font' } end
-    end, function(s, f) return simpleScriptViewer(s, f, 'primary', true) end)
+    end, function(s, f) return simpleScriptViewer(s, f, 'primary') end)
     return children
 end
 
@@ -239,7 +237,9 @@ end
 local function attachCScript(node, chunks)
     if #chunks ~= 2 then error('cscript with ' .. #chunks .. ' chunks') end
     local script, font = chunks[1].open(), chunks[2].open()
-    table.insert(node.viewers, 1, simpleScriptViewer(script, font, 'primary'))
+    local viewer, translate = simpleScriptViewer(script, font, 'primary')
+    table.insert(node.viewers, 1, viewer)
+    table.insert(node.viewers, 2, translate)
 end
 
 -- Expands one content node: SLZ first, then the container format of the

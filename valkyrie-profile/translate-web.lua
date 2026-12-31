@@ -322,6 +322,11 @@ local function editPage(path, i, e, message, conflict)
         local window, pages, problems, notes = M.translationPreview(extra, i, e, tokens, lookup)
         trPages, trWindow = pages, window
         if #problems == 0 and #notes == 0 then fit[1] = H.p { class = 'green', 'Fits the box.' } end
+        local lb = M.lineBox(extra, i)
+        if lb.cuts then
+            fit[#fit + 1] = H.p { class = 'dim', string.format('The box here grows with the text, up to %d pixels wide and %d lines. ' ..
+                'It does not wrap: break the lines yourself.', lb.width, math.floor((lb.height + 2) / 14)) }
+        end
         for _, p in ipairs(problems) do fit[#fit + 1] = H.p { class = 'red', p } end
         for _, n in ipairs(notes) do fit[#fit + 1] = H.p { class = 'yellow', n } end
     else
