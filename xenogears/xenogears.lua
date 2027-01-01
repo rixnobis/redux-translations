@@ -183,6 +183,7 @@ end
 -- `s` with the strings of an edited view, or nil and a message.
 function X.plainFromView(s, strings, view)
     local i = 0
+    if view:sub(-1) ~= '\n' then view = view .. '\n' end
     for line in view:gmatch('([^\n]*)\n') do
         i = i + 1
         local t = strings[i]
