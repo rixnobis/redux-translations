@@ -172,6 +172,15 @@ function preview.rebuildSimple(original, rows, style)
     return ffi.string(head, 4 + 8 * p.n) .. lead .. table.concat(body), {}
 end
 
+-- The pointers of rows in order. pairs() gives another order from one Lua to the
+-- next, and then the same text makes another file.
+local function pointers(rows)
+    local list = {}
+    for idx in pairs(rows) do list[#list + 1] = idx end
+    table.sort(list)
+    return list
+end
+
 -- Rebuilds a script with translations. kind is 'room' (the default) or
 -- 'simple': the caller knows which loader the script came from, and no length
 -- check can tell the two layouts apart for certain. style is a simple script's
@@ -196,7 +205,8 @@ function preview.rebuild(original, rows, kind, style)
         buf:write(logic)
         local textboxes = VP.room.textboxes(buf, 3)
         buf:close()
-        for idx, row in pairs(rows) do
+        for _, idx in ipairs(pointers(rows)) do
+            local row = rows[idx]
             for _, f in ipairs(boxFields) do
                 local value = row[f[1]]
                 if value then
@@ -293,8 +303,8 @@ function preview.resolveChars(rows, fontBytes, charset)
     local font = preview.parseFont(fontBytes)
     local added = 0
     local out = {}
-    for idx, row in pairs(rows) do
-        local r = {}
+    for _, idx in ipairs(pointers(rows)) do
+        local r, row = {}, rows[idx]
         for k, v in pairs(row) do r[k] = v end
         local toks = { terminated = row.tokens.terminated }
         for i, t in ipairs(row.tokens) do
