@@ -15,8 +15,9 @@
 -- rebuilt, and replaces the script and the font when the game loads them.
 --
 -- Breakpoints do both. They need the debugger, which is slow, so it is only on
--- from the jump until the room is loaded. In the browser build a breakpoint
--- also dies once Lua collects garbage, so collection waits that long too.
+-- from the jump, or from the door of a next room, until the room is loaded. In
+-- the browser build a breakpoint also dies once Lua collects garbage, so
+-- collection waits that long too.
 
 local base = ...
 -- Opened a second time: the one that runs goes on, with the address of this zip.
@@ -29,19 +30,23 @@ local ffi = require('ffi')
 local FIELD_OP = 0x800715d8 -- the script interpreter reading an opcode, v0 = where from
 local FIELD_WORD = 0x8c440000 -- that instruction, there only when the field executable is
 local GLOBALS = 0x8007f1b0
-local SETRM = 0x8006c270
+local SETRM = 0x8006c270 -- a room is chosen, a0 = which; its file is read ahead
+local CHANGE = 0x8006c9dc -- and entered, which can be a whole conversation later
 local INDEX = 0x8007fd90
 local VOICE = 0x8005a74c
 local MALLOC, ALLOC_RETURN = 0x8001fd80, 0x800122b0
 local SCRIPT_ALLOC, SCRIPT_DONE, SCRIPT_PTR = 0x8006bdc0, 0x8006bde0, 0x8007f1ac
 local FONT_ALLOC, FONT_DONE, FONT_PTR = 0x8006bdf4, 0x8006be14, 0x8007f1d8
 -- The top of the heap, below the stack: the game writes nothing there.
-local JUMP, CAVE, ROOM_CAVE, ROOM = 0x801fe800, 0x801fe900, 0x801fe980, 0x801fe9f0
+local JUMP, CAVE, ROOM_CAVE, CHANGE_CAVE = 0x801fe800, 0x801fe900, 0x801fe980, 0x801fe9a0
+local ROOM, GATE = 0x801fe9f0, 0x801fe9f4
 local NO_ROOM = 0xffffffff
 
 -- When the script and the font are loaded some more frames pass before the
 -- debugger goes off, and when nothing is loaded it goes off anyway.
 local GIVE_UP = 900
+-- How long the game waits at the door of a room for its text.
+local GATE_LIMIT = 360
 local BOOT_LIMIT = 60 * 240
 
 local scene = { base = base, state = 'waiting', frame = 0, asked = 0, n = 0 }
@@ -109,20 +114,33 @@ local function guardVoices()
     PCSX.invalidateCache()
 end
 
--- Leaves the number of each room the game asks for in RAM, where it is read
--- once a frame: no breakpoint while the scene plays.
+-- Puts code in front of a function, which then goes on with its own first two
+-- instructions.
+local function detour(entry, cave, code)
+    code[#code + 1] = r32(entry)
+    code[#code + 1] = r32(entry + 4)
+    code[#code + 1] = j(entry + 8)
+    code[#code + 1] = 0x00000000
+    for i, w in ipairs(code) do word(cave)[i - 1] = w end
+    word(entry)[0] = j(cave)
+    word(entry)[1] = 0
+end
+
+-- No breakpoint while the scene plays. The number of each room the game
+-- chooses is left in RAM, where it is read once a frame, and the game stops at
+-- the door of the room until GATE is zero again.
 local function watchRooms()
-    local entry = r32(SETRM)
-    if entry == j(ROOM_CAVE) then return end
-    local code = {
+    if r32(SETRM) == j(ROOM_CAVE) then return end
+    word(ROOM)[0], word(GATE)[0] = NO_ROOM, 0
+    detour(SETRM, ROOM_CAVE, {
         0x3c088020, 0xad04e9f0, -- lui t0, 0x8020; sw a0, -0x1610(t0)
-        entry, r32(SETRM + 4), -- its first two
-        j(SETRM + 8), 0x00000000, -- j; nop
-    }
-    for i, w in ipairs(code) do word(ROOM_CAVE)[i - 1] = w end
-    word(ROOM)[0] = NO_ROOM
-    word(SETRM)[0] = j(ROOM_CAVE)
-    word(SETRM)[1] = 0
+    })
+    detour(CHANGE, CHANGE_CAVE, {
+        0x3c088020, 0x24090001, -- lui t0, 0x8020; li t1, 1
+        0xad09e9f4, 0x8d09e9f4, -- sw t1, -0x160c(t0); lw t1, -0x160c(t0)
+        0x00000000, 0x1520fffd, -- nop; bnez t1, -3
+        0x00000000, -- nop
+    })
     PCSX.invalidateCache()
 end
 
@@ -260,7 +278,7 @@ local function begin(want)
     debugger(false)
     letGo()
     scene.want, scene.error, scene.loaded, scene.translated = want, nil, nil, nil
-    scene.room = want.room
+    scene.room, scene.asking, scene.text, scene.stopped = want.room, nil, nil, nil
     if not scene.start then
         become('boot')
         scene.opcodes = nil
@@ -315,27 +333,29 @@ function steps.jump()
     end
 end
 
--- The scene goes on to another room. The game waits for the text, which has to
--- be here before the room's script is loaded.
+-- The scene goes on to another room: its text is asked for at once.
 local function follow(room)
-    scene.room = room
+    if room == scene.asking then return end
+    scene.room, scene.asking, scene.text = room, nil, nil
+    if room >= 0x800 then return end
+    scene.asking = room
     local want = scene.want
-    PCSX.pauseEmulator()
     Support.File.httpRequest({ method = 'GET', url = scene.base .. '&p=scene-room&room=' .. room, timeout = 5000 },
         function(status, body, err)
-            -- Another line was chosen in the meantime.
-            if scene.want ~= want or scene.room ~= room or scene.state ~= 'playing' then return end
+            -- Another line or another room was chosen in the meantime.
+            if scene.want ~= want or scene.asking ~= room then return end
+            scene.asking = nil
             local ok, part = pcall(parseRoom, tostring(body or ''))
-            if not err and status == 200 and ok and part.script then
-                watch(part, true)
-                scene.state, scene.followed = 'follow', scene.frame
-            end
-            PCSX.resumeEmulator()
+            if not err and status == 200 and ok and part.script then scene.text = part end
         end)
 end
 
-function steps.playing()
-    if not inField() then return end
+local function playing()
+    return scene.state == 'playing' or scene.state == 'follow'
+end
+
+local function rooms()
+    if not playing() or not inField() then return end
     -- The field executable comes back from the disc after a battle.
     if scene.frame % 30 == 0 then
         guardVoices()
@@ -344,7 +364,26 @@ function steps.playing()
     local room = r32(ROOM)
     if r32(SETRM) ~= j(ROOM_CAVE) or room == NO_ROOM then return end
     word(ROOM)[0] = NO_ROOM
-    if room < 0x800 and room ~= scene.room then follow(room) end
+    follow(room)
+end
+
+-- The game is at the door of a room. It goes in when the text is here and the
+-- breakpoints are set, a frame after them.
+local function gate()
+    if not inField() or r32(CHANGE) ~= j(CHANGE_CAVE) or r32(GATE) == 0 then return end
+    scene.stopped = (scene.stopped or 0) + 1
+    if playing() and scene.stopped <= GATE_LIMIT then
+        if scene.asking then return end
+        if scene.text then
+            debugger(false)
+            watch(scene.text, true)
+            scene.text = nil
+            scene.state, scene.followed = 'follow', scene.frame
+            return
+        end
+    end
+    scene.asking, scene.stopped = nil, nil
+    word(GATE)[0] = 0
 end
 
 function steps.follow()
@@ -356,9 +395,12 @@ end
 
 scene.vsync = PCSX.Events.createEventListener('GPU::Vsync', function()
     scene.frame = scene.frame + 1
-    local step = steps[scene.state]
-    if not step then return end
-    local ok, err = pcall(step)
+    local ok, err = pcall(function()
+        rooms()
+        local step = steps[scene.state]
+        if step then step() end
+        gate()
+    end)
     if not ok then
         pcall(debugger, false)
         scene.error = tostring(err)
