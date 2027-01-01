@@ -14,8 +14,9 @@ table of the game's own, at sector 24:
   negative size opens a subdirectory and is minus the number of files in it;
 - sector 40 has the first file of each directory, as 16-bit numbers counting
   from one. Directory 4 is the field;
-- the executable carries a copy of both, at `0x804` and `0x8804`. The game reads
-  the ones at sectors 24 and 40 when it starts.
+- the executable carries a copy of both, at `0x804` and `0x8804`, behind a word
+  that is -1. The game uses this copy. With 0 in that word it would read the ones
+  at sectors 24 and 40.
 
 The field has 730 rooms, two files each: the room, then its images. Disc 2 has
 205 of them, byte for byte the same as on Disc 1, and a 24-byte placeholder for

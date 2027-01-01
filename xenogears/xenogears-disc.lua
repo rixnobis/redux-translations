@@ -8,7 +8,7 @@
 -- others are in a table at sector 24: seven bytes per entry, a 24-bit sector
 -- and a signed 32-bit size in bytes. Sector 40 has the number of the first
 -- entry of each directory, as 16-bit numbers counting from one. The executable
--- carries a copy of both, at 0x804 and 0x8804.
+-- carries a copy of both, at 0x804 and 0x8804, and that is the one the game uses.
 --
 -- A negative size opens a subdirectory and is minus the number of its files.
 -- Directory 4 is the field; its rooms are the 1460 files behind the entry with
