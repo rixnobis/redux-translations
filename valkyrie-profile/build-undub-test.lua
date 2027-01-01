@@ -109,7 +109,8 @@ for i = 1, VP.constants.indexCount - 1 do
     end
     if i % 200 == 0 then collectgarbage() end
 end
-check(#bad == 0, string.format('%d voices and %d in %d archives are the Japanese ones, %d other files the American ones, %d wrong %s', voices, members, archives, others, #bad,
+-- The numbers are there for a pair that gets lost from the lists in undub.lua.
+check(#bad == 0 and voices == 2544 and archives == 25 and members == 119, string.format('%d voices and %d in %d archives are the Japanese ones, %d other files the American ones, %d wrong %s', voices, members, archives, others, #bad,
     table.concat(bad, ' ', 1, math.min(#bad, 10))))
 table.sort(spans, function(a, b) return a.lba < b.lba end)
 local overlaps = 0
