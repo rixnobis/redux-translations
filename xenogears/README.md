@@ -69,7 +69,8 @@ most name tables are in 1-7 and again in 18-4.
 Directory 13 has 76 enemy files, every second one of it. A 16-bit number at byte
 48 is where the text starts, and it runs to the end: 64 strings, with the enemies'
 names in 1 to 8 and what they say behind them. In these files a string's box is
-the one in front of its own.
+the one in front of its own; the window and the export put them together, and
+the last box, which no string uses, goes to the first string.
 
 ## The files
 

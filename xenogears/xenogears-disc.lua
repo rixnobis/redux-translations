@@ -129,7 +129,7 @@ end
 
 -- The enemies: every second file of directory 13, its text at the offset in byte
 -- 48 and up to the end. The names are strings 1 to 8. Unlike everywhere else,
--- the box of a string is the one in front of its own.
+-- the box of a string is the one in front of its own; `script` has them together.
 D.ENEMY_DIRECTORY, D.ENEMY_TEXT = 13, 48
 
 -- An entry is packed if the number in front of it is where unpacking ends. The
@@ -143,7 +143,8 @@ local function unpackEntry(s)
 end
 
 -- Every text of OTHER_TEXTS and the enemies: a name, where it is, its strings,
--- and its bytes.
+-- and its bytes. `shifted` texts go through X.shiftBoxes(script, -1) before
+-- X.buildScript.
 function Disc:otherTexts()
     local found = {}
     for _, t in ipairs(D.OTHER_TEXTS) do
@@ -178,7 +179,8 @@ function Disc:otherTexts()
         local bytes = data:sub(reader.u16(data, D.ENEMY_TEXT) + 1)
         assert(X.isScript(bytes), 'enemy file ' .. i .. ' has no text')
         found[#found + 1] = {
-            name = 'Enemies', where = string.format('%d-%d', D.ENEMY_DIRECTORY, i), script = X.parseScript(bytes), bytes = bytes,
+            name = 'Enemies', where = string.format('%d-%d', D.ENEMY_DIRECTORY, i), shifted = true,
+            script = X.shiftBoxes(X.parseScript(bytes)), bytes = bytes,
         }
     end
     return found

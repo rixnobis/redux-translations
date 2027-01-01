@@ -107,6 +107,18 @@ function X.buildScript(script)
     return reader.w32(#script - 1) .. table.concat(offsets) .. table.concat(boxes) .. table.concat(text)
 end
 
+-- In the enemies' text the box of a string is the one in front of its own. This
+-- puts every box with its string; the last box has no string and goes to the
+-- first, which has no box. `shiftBoxes(script, -1)` puts them back.
+function X.shiftBoxes(script, by)
+    local out = {}
+    for i, line in ipairs(script) do
+        local box = script[(i - 1 - (by or 1)) % #script + 1]
+        out[i] = { width = box.width, lines = box.lines, bytes = line.bytes }
+    end
+    return out
+end
+
 -- The strings one after another, each behind a mark, its lines and its width.
 -- Code 04 is not one of the game's, so the text table can name the mark.
 function X.toView(script)

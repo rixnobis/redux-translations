@@ -9,6 +9,12 @@ package.path = here .. '?.lua;' .. here .. '../common/?.lua;' .. package.path
 local X = require 'xenogears'
 local XDisc = require 'xenogears-disc'
 
+-- What each disc has, so a text that is no longer found fails as well.
+local EXPECTED = {
+    { rooms = 643, roomStrings = 18182, others = 248, otherStrings = 15056 },
+    { rooms = 180, roomStrings = 6154, others = 248, otherStrings = 15056 },
+}
+
 local function main()
     local f = assert(io.open(here .. 'xenogears.tbl', 'rb'))
     local tbl = assert(PCSX.TextTable.parse(f:read('*a')))
@@ -16,11 +22,12 @@ local function main()
     local disc = assert(XDisc.open(PCSX.getCurrentIso()))
     local dir = os.getenv('XENOGEARS_EXPORT')
     local rooms, empty, absent, strings, raw = 0, 0, 0, 0, 0
-    local function check(name, script, bytes)
+    local function check(name, script, bytes, shifted)
+        local function build(s) return X.buildScript(shifted and X.shiftBoxes(s, -1) or s) end
         strings = strings + #script
-        assert(X.buildScript(script) == bytes, name .. ': buildScript differs')
+        assert(build(script) == bytes, name .. ': buildScript differs')
         local view = X.toView(script)
-        assert(X.buildScript(assert(X.fromView(view))) == bytes, name .. ': fromView differs')
+        assert(build(assert(X.fromView(view))) == bytes, name .. ': fromView differs')
         local text = tbl:decode(view)
         assert(assert(tbl:encode(text)) == view, name .. ': the text does not encode back')
         raw = raw + select(2, text:gsub('<%$%x%x>', ''))
@@ -45,13 +52,20 @@ local function main()
             end
         end
     end
-    assert(rooms > 0, 'no room with text')
+    local function expect(what, got)
+        local want = EXPECTED[disc.cd][what]
+        assert(got == want, string.format('%s: %d, disc %d has %d', what, got, disc.cd, want))
+    end
     print(string.format('disc %d: %d rooms with text, %d without, %d on the other disc; %d strings; %d bytes without a table entry',
         disc.cd, rooms, empty, absent, strings, raw))
+    expect('rooms', rooms)
+    expect('roomStrings', strings)
     strings, raw = 0, 0
     local others = disc:otherTexts()
-    for _, t in ipairs(others) do check(t.where, t.script, t.bytes) end
+    for _, t in ipairs(others) do check(t.where, t.script, t.bytes, t.shifted) end
     print(string.format('%d other texts; %d strings; %d bytes without a table entry', #others, strings, raw))
+    expect('others', #others)
+    expect('otherStrings', strings)
 end
 
 local ok, err = xpcall(main, debug.traceback)
