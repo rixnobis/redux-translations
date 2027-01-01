@@ -68,12 +68,14 @@ font, mixed with control codes (`text.lua`, documented in `tags.lua`). The
   both discs that never asks to change them (`build-discs-test.lua`); it needs
   an 80-minute disc to burn.
 - `player.lua` is the window for players, in French: it takes the two USA discs and
-  makes that one image. It refuses any other file, and a disc whose executable,
+  makes that one image. It refuses a file that isn't one of the game's discs, and a disc whose executable,
   index or length isn't the retail one's, before it writes anything. It needs the
   file dialogs of pcsx-redux/pcsx-redux#3165. `tools/make-player-zip.sh <translation.sqlite>
   <out.zip> [main-menu-dir]` puts it in a zip with the text of the translation,
   without its history or anybody's name. In the browser build of Redux, the discs are
   picked and the image is saved with the browser's own dialogs.
+  With both Japanese discs as well, of any version, the image has the Japanese voices
+  (`undub.lua` pairs the files, `build-undub-test.lua` checks them).
   The game's font isn't in that zip: `disc-font.lua` reads it off the player's disc,
   from the places `glyph-places-gen.lua` found for each character.
   `player-test.lua` runs all of it without the window.
