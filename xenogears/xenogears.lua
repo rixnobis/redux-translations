@@ -61,6 +61,9 @@ function X.boxSize(s)
                 width = width + 24
             elseif kind == 0x0c then
                 width = width + 14
+            elseif kind == 0x0f then
+                -- The game's text has no button names; five wide letters is the longest.
+                width = width + 15
             end
         elseif c >= 0x10 then
             width = width + (c < 0x61 and 2 or 3)
