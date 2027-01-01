@@ -42,9 +42,10 @@ rebuild (`create_intro`) and the Japanese-audio option are not ported; see
 ## Xenogears (USA)
 
 Reads both discs (`SLUS_006.64` and `SLUS_006.69`) and shows the dialogue of the
-643 rooms that have any: "Scan disc", then pick a room. The text is packed inside
-each room's file, and the files are in a table of the game's own. Writing a
-changed disc isn't there yet. See `xenogears/README.md`.
+643 rooms that have any, the battles' dialogue, the menus and the names: "Scan
+disc", then pick a text. Most of it is packed, and the files are in a table of
+the game's own. Writing a changed disc isn't there yet. See
+`xenogears/README.md`.
 
 ## Valkyrie Profile (USA)
 

@@ -104,4 +104,86 @@ end
 
 function Disc:readText(room) return self:readPart(room, X.TEXT_PART) end
 
+-- The files outside the rooms with text in the rooms' format, by directory and
+-- file number. `packed` is the whole file, `parts` the entries of an archive.
+-- Some have copies elsewhere, which a translation has to change as well.
+D.OTHER_TEXTS = {
+    { name = 'Names', directory = 1, file = 7, packed = true },
+    { name = 'Names in battle', directory = 18, file = 4 },
+    { name = 'Places', directory = 36, file = 44, packed = true, parts = { 6 } },
+    { name = 'Menus', directory = 16, file = 1, parts = { 3 } },
+    { name = 'Menus', directory = 16, file = 2 },
+    { name = 'Effects', directory = 12, file = 3, parts = { 15, 37 } },
+    { name = 'Abilities', directory = 33, file = 1, single = true },
+    { name = 'Abilities', directory = 35, file = 2, single = true },
+    { name = 'Abilities', directory = 35, file = 3, single = true },
+    { name = 'Battle dialogue', directory = 32, file = 2 },
+    { name = 'Battle arena', directory = 48, file = 3, packed = true, parts = { 0 } },
+}
+
+-- File `i` of a directory, counting from one.
+function Disc:readFile(directory, i)
+    local sector, size = self:entry(reader.s16(self.directories, directory * 2) + i - 1)
+    return readSectors(self.iso, sector, size)
+end
+
+-- The enemies: every second file of directory 13, its text at the offset in byte
+-- 48 and up to the end. The names are strings 1 to 8. Unlike everywhere else,
+-- the box of a string is the one in front of its own; `script` has them together.
+D.ENEMY_DIRECTORY, D.ENEMY_TEXT = 13, 48
+
+-- An entry is packed if the number in front of it is where unpacking ends. The
+-- unused flags at the end read on into what follows, so zeros follow here.
+local function unpackEntry(s)
+    if #s <= 8 then return nil end
+    local stop = reader.u32(s, 0)
+    if stop == 0 or stop > 0x100000 then return nil end
+    local ok, plain = pcall(lzss.decode, lzss, s:sub(5) .. string.rep('\0', 8), stop)
+    return ok and #plain == stop and plain or nil
+end
+
+-- Every text of OTHER_TEXTS and the enemies: a name, where it is, its strings,
+-- and its bytes. `shifted` texts go through X.shiftBoxes(script, -1) before
+-- X.buildScript.
+function Disc:otherTexts()
+    local found = {}
+    for _, t in ipairs(D.OTHER_TEXTS) do
+        local data = self:readFile(t.directory, t.file)
+        local where = string.format('%d-%d', t.directory, t.file)
+        local function add(bytes, part)
+            local script = X.isScript(bytes) and X.parseScript(bytes)
+            if script then
+                found[#found + 1] = { name = t.name, where = where .. (part and '-' .. part or ''), script = script, bytes = bytes }
+            end
+            return script
+        end
+        if t.packed then data = assert(unpackEntry(data), where .. ' does not unpack') end
+        if t.single then
+            add(data)
+        else
+            local entries = assert(X.entries(data), where .. ' is not an archive')
+            local wanted = {}
+            for _, part in ipairs(t.parts or {}) do wanted[part] = true end
+            for i, e in ipairs(entries) do
+                local bytes = data:sub(e.offset + 1, e.offset + e.size)
+                if (not t.parts or wanted[i - 1]) and not add(bytes, i - 1) then
+                    bytes = unpackEntry(bytes)
+                    if bytes then add(bytes, i - 1) end
+                end
+            end
+        end
+    end
+    local _, files = self:entry(reader.s16(self.directories, D.ENEMY_DIRECTORY * 2))
+    for i = 2, -files, 2 do
+        local data = self:readFile(D.ENEMY_DIRECTORY, i)
+        local bytes = data:sub(reader.u16(data, D.ENEMY_TEXT) + 1)
+        assert(X.isScript(bytes), 'enemy file ' .. i .. ' has no text')
+        found[#found + 1] = {
+            name = 'Enemies', where = string.format('%d-%d', D.ENEMY_DIRECTORY, i), shifted = true,
+            script = X.shiftBoxes(X.parseScript(bytes)), bytes = bytes,
+        }
+    end
+    return found
+end
+
 return D

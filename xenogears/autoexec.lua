@@ -20,23 +20,27 @@ local function scan()
     state.rooms, state.viewers, state.room, state.info = {}, {}, nil, nil
     state.disc, state.err = XDisc.open(PCSX.getCurrentIso())
     if not state.disc then return end
+    local function add(key, name, script)
+        state.rooms[#state.rooms + 1] = { key = key, name = name, view = X.toView(script), strings = #script }
+    end
     for i = 0, XDisc.ROOM_COUNT - 1 do
         if state.disc.rooms[i].present then
             local script, err = X.parseScript(state.disc:readText(i))
             if script then
-                state.rooms[#state.rooms + 1] = { index = i, view = X.toView(script), strings = #script }
+                add(string.format('%03d', i), 'Room ' .. i, script)
             elseif err then
                 state.err = string.format('room %d: %s', i, err)
             end
         end
     end
+    for _, t in ipairs(state.disc:otherTexts()) do add(t.where, t.name .. ' ' .. t.where, t.script) end
     state.room = state.rooms[1]
 end
 
--- One text file per room, as the viewer shows it.
+-- One file per text, as the viewer shows it.
 local function export(dir)
     for _, room in ipairs(state.rooms) do
-        local path = string.format('%s/%03d.txt', dir, room.index)
+        local path = dir .. '/' .. room.key .. '.txt'
         local f = io.open(path, 'wb')
         if not f then return nil, 'cannot write ' .. path end
         local ok = f:write(tbl:decode(room.view))
@@ -46,8 +50,8 @@ local function export(dir)
 end
 
 local function viewer(room)
-    if not state.viewers[room.index] then
-        state.viewers[room.index] = PCSX.FileViewers.textViewer(function()
+    if not state.viewers[room.key] then
+        state.viewers[room.key] = PCSX.FileViewers.textViewer(function()
             local f = Support.File.buffer()
             f:write(room.view)
             return f
@@ -59,14 +63,14 @@ local function viewer(room)
                 if not script then
                     state.info = err
                 elseif #script ~= room.strings then
-                    state.info = string.format('not kept: %d strings, the room has %d', #script, room.strings)
+                    state.info = string.format('not kept: %d strings, this text has %d', #script, room.strings)
                 else
                     room.view, state.info = view, 'kept'
                 end
             end,
         })
     end
-    return state.viewers[room.index]
+    return state.viewers[room.key]
 end
 
 -- Reachable from the Lua console and from scripts.
@@ -84,9 +88,9 @@ function DrawImguiFrame()
         end
         if not state.room then return end
         imgui.SameLine()
-        imgui.TextUnformatted(string.format('CD %d, %d rooms with text', state.disc.cd, #state.rooms))
-        local function label(room) return string.format('Room %03d (%d strings)', room.index, room.strings) end
-        if imgui.BeginCombo('room', label(state.room)) then
+        imgui.TextUnformatted(string.format('CD %d, %d texts', state.disc.cd, #state.rooms))
+        local function label(room) return string.format('%s (%d strings)', room.name, room.strings) end
+        if imgui.BeginCombo('text', label(state.room)) then
             for _, room in ipairs(state.rooms) do
                 if imgui.Selectable(label(room), room == state.room) then state.room = room end
             end
