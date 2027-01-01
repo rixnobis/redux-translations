@@ -36,7 +36,8 @@ local MALLOC, ALLOC_RETURN = 0x8001fd80, 0x800122b0
 local SCRIPT_ALLOC, SCRIPT_DONE, SCRIPT_PTR = 0x8006bdc0, 0x8006bde0, 0x8007f1ac
 local FONT_ALLOC, FONT_DONE, FONT_PTR = 0x8006bdf4, 0x8006be14, 0x8007f1d8
 -- The top of the heap, below the stack: the game writes nothing there.
-local JUMP, CAVE = 0x801fe800, 0x801fe900
+local JUMP, CAVE, ROOM_CAVE, ROOM = 0x801fe800, 0x801fe900, 0x801fe980, 0x801fe9f0
+local NO_ROOM = 0xffffffff
 
 -- When the script and the font are loaded some more frames pass before the
 -- debugger goes off, and when nothing is loaded it goes off anyway.
@@ -108,23 +109,46 @@ local function guardVoices()
     PCSX.invalidateCache()
 end
 
+-- Leaves the number of each room the game asks for in RAM, where it is read
+-- once a frame: no breakpoint while the scene plays.
+local function watchRooms()
+    local entry = r32(SETRM)
+    if entry == j(ROOM_CAVE) then return end
+    local code = {
+        0x3c088020, 0xad04e9f0, -- lui t0, 0x8020; sw a0, -0x1610(t0)
+        entry, r32(SETRM + 4), -- its first two
+        j(SETRM + 8), 0x00000000, -- j; nop
+    }
+    for i, w in ipairs(code) do word(ROOM_CAVE)[i - 1] = w end
+    word(ROOM)[0] = NO_ROOM
+    word(SETRM)[0] = j(ROOM_CAVE)
+    word(SETRM)[1] = 0
+    PCSX.invalidateCache()
+end
+
 local function unhex(s)
     return (s:gsub('%x%x', function(h) return string.char(tonumber(h, 16)) end))
 end
 
--- The answer is lines of "name value"; see scene.lua.
-local function parse(body)
+-- The answer is lines of "name value"; see scene.lua. For a room the scene
+-- goes on to, it is the script and the font only.
+local function parseRoom(body)
     local t = {}
     for name, value in body:gmatch('([%w]+) ([^\n]*)\n') do t[name] = value end
-    for _, k in ipairs { 'n', 'room', 'from', 'x', 'y', 'low', 'flag' } do t[k] = assert(tonumber(t[k]), k) end
-    t.sets = {}
-    for op, value in t.globals:gmatch('(%x+):(%d+)') do t.sets[#t.sets + 1] = { tonumber(op, 16), tonumber(value) } end
     for _, k in ipairs { 'script', 'font' } do
         if t[k] then
             local size, sum, hex = t[k]:match('^(%d+) (%d+) (%x+)$')
             t[k] = { size = tonumber(size), sum = tonumber(sum), bytes = unhex(hex) }
         end
     end
+    return t
+end
+
+local function parse(body)
+    local t = parseRoom(body)
+    for _, k in ipairs { 'n', 'room', 'from', 'x', 'y', 'low', 'flag' } do t[k] = assert(tonumber(t[k]), k) end
+    t.sets = {}
+    for op, value in t.globals:gmatch('(%x+):(%d+)') do t.sets[#t.sets + 1] = { tonumber(op, 16), tonumber(value) } end
     return t
 end
 
@@ -172,8 +196,10 @@ local function overwrite(pointer, part)
     return true
 end
 
-local function watch(want)
-    local jumped, entered, script, fontNext
+-- follows: the game is on its way to the room by itself, and there is no jump.
+local function watch(want, follows)
+    local jumped, entered, script, fontNext = follows, follows, nil, nil
+    scene.loaded = nil
     debugger(true)
     at(FIELD_OP, 'scene: jump', function()
         if jumped or not inField() then return end
@@ -200,7 +226,7 @@ local function watch(want)
     at(SCRIPT_DONE, 'scene: script', function()
         if not entered then return end
         if script then fontNext = overwrite(SCRIPT_PTR, want.script) end
-        scene.translated = fontNext or false
+        if not follows then scene.translated = fontNext or false end
     end)
     at(FONT_DONE, 'scene: font', function()
         if not entered then return end
@@ -234,6 +260,7 @@ local function begin(want)
     debugger(false)
     letGo()
     scene.want, scene.error, scene.loaded, scene.translated = want, nil, nil, nil
+    scene.room = want.room
     if not scene.start then
         become('boot')
         scene.opcodes = nil
@@ -274,6 +301,7 @@ function steps.load()
         PCSX.loadSaveState(scene.start)
     elseif scene.frame == 5 then
         guardVoices()
+        watchRooms()
         watch(scene.want)
         become('jump')
     end
@@ -287,9 +315,43 @@ function steps.jump()
     end
 end
 
+-- The scene goes on to another room. The game waits for the text, which has to
+-- be here before the room's script is loaded.
+local function follow(room)
+    scene.room = room
+    local want = scene.want
+    PCSX.pauseEmulator()
+    Support.File.httpRequest({ method = 'GET', url = scene.base .. '&p=scene-room&room=' .. room, timeout = 5000 },
+        function(status, body, err)
+            -- Another line was chosen in the meantime.
+            if scene.want ~= want or scene.room ~= room or scene.state ~= 'playing' then return end
+            local ok, part = pcall(parseRoom, tostring(body or ''))
+            if not err and status == 200 and ok and part.script then
+                watch(part, true)
+                scene.state, scene.followed = 'follow', scene.frame
+            end
+            PCSX.resumeEmulator()
+        end)
+end
+
 function steps.playing()
+    if not inField() then return end
     -- The field executable comes back from the disc after a battle.
-    if scene.frame % 30 == 0 and inField() then guardVoices() end
+    if scene.frame % 30 == 0 then
+        guardVoices()
+        watchRooms()
+    end
+    local room = r32(ROOM)
+    if r32(SETRM) ~= j(ROOM_CAVE) or room == NO_ROOM then return end
+    word(ROOM)[0] = NO_ROOM
+    if room < 0x800 and room ~= scene.room then follow(room) end
+end
+
+function steps.follow()
+    if scene.error or scene.frame > scene.followed + GIVE_UP or scene.loaded and scene.frame > scene.loaded + 2 then
+        debugger(false)
+        scene.error, scene.state = nil, 'playing'
+    end
 end
 
 scene.vsync = PCSX.Events.createEventListener('GPU::Vsync', function()
@@ -361,6 +423,7 @@ function scene.lines()
     if not scene.disc() then out[#out + 1] = texts.disc end
     local s = scene.state
     if s == 'load' then s = 'jump' end
+    if s == 'follow' then s = 'playing' end
     if s == 'playing' then
         out[#out + 1] = texts.playing:format(scene.want.title)
         if texts[scene.want.kind] then out[#out + 1] = texts[scene.want.kind] end
@@ -381,7 +444,7 @@ if imgui then
         local ok, err = pcall(scene.tick)
         if not ok then scene.error = tostring(err) end
         -- Out of the way of the game's own texts.
-        if scene.state == 'playing' and scene.frame > 300 and not scene.lost then return end
+        if (scene.state == 'playing' or scene.state == 'follow') and scene.frame > 300 and not scene.lost then return end
         imgui.SetNextWindowPos(40, 40, imgui.constant.Cond.FirstUseEver)
         imgui.SetNextWindowSize(460, 110, imgui.constant.Cond.FirstUseEver)
         if imgui.Begin(texts.title) then

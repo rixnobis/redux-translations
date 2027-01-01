@@ -6,12 +6,13 @@
 -- runs scene-client.lua, asks for it. The translator opens vp-scene.zip in the
 -- emulator once for each session, with the disc: it holds the address to ask
 -- and a ticket. The ticket comes from the token's digest and changes with it.
--- It opens only the two pages below, never the database.
+-- It opens only the pages marked below, never the database.
 --
 --   ?p=play        POST path, i: this line next (signed in)
 --   ?p=scene-zip   vp-scene.zip for whoever is signed in
 --   ?p=scene-code  scene-client.lua (ticket)
 --   ?p=scene       the line, if there is one after number n (ticket)
+--   ?p=scene-room  the text of a room the scene goes on to (ticket)
 --
 -- scenes.txt says how each room text is reached.
 
@@ -63,12 +64,9 @@ end
 local function hex(s) return (s:gsub('.', function(c) return string.format('%02x', c:byte()) end)) end
 local function whole(file) return tostring(file:readAt(file:size(), 0)) end
 
--- What the emulator needs to play string i of the script at path.
-function S.answer(path, i, n)
-    local way = assert(S.way(path, i), 'no known way to this line')
+-- Adds the saved translation of the script at path to the lines of out.
+local function addText(out, path)
     local room = M.scripts().byPath[path]
-    local out = { 'n ' .. n, 'title ' .. M.scriptName(path) .. ' #' .. i, 'room ' .. way.room, 'kind ' .. way.kind }
-    for _, k in ipairs { 'from', 'x', 'y', 'low', 'flag', 'globals' } do out[#out + 1] = k .. ' ' .. way[k] end
     local script, font = whole(room.script), whole(room.fontFile)
     local db = VP.preview.db
     VP.preview.db = M.db
@@ -80,7 +78,27 @@ function S.answer(path, i, n)
         out[#out + 1] = string.format('script %d %.0f %s', #script, S.hash(script), hex(entry.script))
         if entry.font then out[#out + 1] = string.format('font %d %.0f %s', #font, S.hash(font), hex(entry.font)) end
     end
-    return table.concat(out, '\n') .. '\n'
+    return out
+end
+
+local function lines(out) return #out > 0 and table.concat(out, '\n') .. '\n' or '' end
+
+-- What the emulator needs to play string i of the script at path.
+function S.answer(path, i, n)
+    local way = assert(S.way(path, i), 'no known way to this line')
+    local out = { 'n ' .. n, 'title ' .. M.scriptName(path) .. ' #' .. i, 'room ' .. way.room, 'kind ' .. way.kind }
+    for _, k in ipairs { 'from', 'x', 'y', 'low', 'flag', 'globals' } do out[#out + 1] = k .. ' ' .. way[k] end
+    return lines(addText(out, path))
+end
+
+-- The translation of a room by its number, empty without one.
+function S.roomText(room)
+    if not S.paths then
+        S.paths = {}
+        for _, path in ipairs(M.scripts().list) do S.paths[tonumber(path:match('/(%d+)%.arm/')) or 0] = path end
+    end
+    local path = room and S.paths[FIRST_ROOM + room]
+    return path and lines(addText({}, path)) or ''
 end
 
 local crcTable
@@ -149,10 +167,17 @@ end
 
 -- The pages a ticket opens, nil for any other request.
 function S.withTicket(auth, tokens, q)
-    if q.p ~= 'scene' and q.p ~= 'scene-code' then return nil end
+    if q.p ~= 'scene' and q.p ~= 'scene-code' and q.p ~= 'scene-room' then return nil end
     local name = S.holder(auth, tokens, q.t or '')
     if not name then return plain('401 Unauthorized', '') end
     if q.p == 'scene-code' then return plain('200 OK', VP.readFile('scene-client.lua')) end
+    if q.p == 'scene-room' then
+        W.util.ensureDb()
+        local ok, body = pcall(S.roomText, tonumber(q.room))
+        if ok then return plain('200 OK', body) end
+        print('scene: ' .. tostring(body))
+        return plain('500 Internal Server Error', '')
+    end
     local want = S.wanted[name]
     local n = tonumber(q.n) or 0
     -- An emulator that was just opened (n is 0) doesn't start on yesterday's line.
