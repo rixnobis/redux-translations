@@ -1,5 +1,5 @@
 -- scene.lua without the web server: every line of scenes.txt is a string of
--- the disc, a ticket opens its two pages and nothing else, and what the
+-- the disc, a ticket opens its pages and nothing else, and what the
 -- emulator gets is the room's script with the saved translation in it.
 --
 --   VP_TDB=<a file that does not exist> pcsx-redux -cli -testmode -no-ui -iso <USA disc 1.cue> \
@@ -71,6 +71,10 @@ whole = tostring(whole:readAt(whole:size(), 0))
 check(tonumber(size) == #whole and tonumber(sum) == S.hash(whole), 'the original is named by size and sum')
 local bytes = hex and hex:gsub('%x%x', function(h) return string.char(tonumber(h, 16)) end)
 check(bytes and bytes ~= whole and VP.preview.parse(bytes).nPtrs == VP.preview.parse(whole).nPtrs, 'the new script is whole')
+local other = body(ask { p = 'scene-room', t = ticket, room = '1' })
+check(other:match('^script %d+ %d+ %x+\n') and full:find(other, 1, true), 'a room by its number has the same text')
+check(body(ask { p = 'scene-room', t = ticket, room = '2' }) == '', 'a room without a translation has none')
+check(ask { p = 'scene-room', room = '1' }:match('^HTTP/1.1 401'), 'the room needs the ticket too')
 check(S.hash('foobar') == 0xbf9cf968, 'the sum is FNV-1a')
 
 local zip = S.zip('a.lua', '123456789')
