@@ -39,6 +39,13 @@ player archives, the executable patches, and the subtitle overlays. The intro
 rebuild (`create_intro`) and the Japanese-audio option are not ported; see
 `mmx4/README.md`.
 
+## Xenogears (USA)
+
+Reads both discs (`SLUS_006.64` and `SLUS_006.69`) and shows the dialogue of the
+643 rooms that have any: "Scan disc", then pick a room. The text is packed inside
+each room's file, and the files are in a table of the game's own. Writing a
+changed disc isn't there yet. See `xenogears/README.md`.
+
 ## Valkyrie Profile (USA)
 
 Works on Disc 1 (`SLUS_011.56`). The archive opens a browser over every file

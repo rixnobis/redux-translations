@@ -51,7 +51,20 @@ local function viewer(room)
             local f = Support.File.buffer()
             f:write(room.view)
             return f
-        end, { table = tbl })
+        end, {
+            table = tbl,
+            -- An edit stays in memory, for "Export text".
+            onSave = function(view)
+                local script, err = X.fromView(view)
+                if not script then
+                    state.info = err
+                elseif #script ~= room.strings then
+                    state.info = string.format('not kept: %d strings, the room has %d', #script, room.strings)
+                else
+                    room.view, state.info = view, 'kept'
+                end
+            end,
+        })
     end
     return state.viewers[room.index]
 end
