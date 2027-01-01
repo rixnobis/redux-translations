@@ -11,8 +11,8 @@ local XDisc = require 'xenogears-disc'
 
 -- What each disc has, so a text that is no longer found fails as well.
 local EXPECTED = {
-    { rooms = 643, roomStrings = 18182, others = 248, otherStrings = 15056 },
-    { rooms = 180, roomStrings = 6154, others = 248, otherStrings = 15056 },
+    { rooms = 643, roomStrings = 18182, others = 248, otherStrings = 15056, arenaStrings = 134, pictures = 10 },
+    { rooms = 180, roomStrings = 6154, others = 248, otherStrings = 15056, arenaStrings = 134, pictures = 10 },
 }
 
 local function main()
@@ -66,6 +66,19 @@ local function main()
     print(string.format('%d other texts; %d strings; %d bytes without a table entry', #others, strings, raw))
     expect('others', #others)
     expect('otherStrings', strings)
+    local code, plain = disc:arena()
+    local view = X.plainToView(plain)
+    assert(assert(X.plainFromView(code, plain, view)) == code, 'arena: plainFromView differs')
+    -- A longer string fits up to its room, and nothing behind it moves.
+    local first = plain[1]
+    local function edited(text) return (view:gsub(' ' .. first.text .. '\n', ' ' .. text .. '\n', 1)) end
+    local changed = assert(X.plainFromView(code, plain, edited(string.rep('A', first.room))))
+    assert(#changed == #code and changed:sub(first.at + first.room + 2) == code:sub(first.at + first.room + 2), 'arena: a full string moves others')
+    assert(not X.plainFromView(code, plain, edited(string.rep('A', first.room + 1))), 'arena: a string past its room was taken')
+    local pictures = disc:pictures()
+    print(string.format('arena: %d strings; %d pictures', #plain, #pictures))
+    expect('arenaStrings', #plain)
+    expect('pictures', #pictures)
 end
 
 local ok, err = xpcall(main, debug.traceback)

@@ -72,6 +72,16 @@ names in 1 to 8 and what they say behind them. In these files a string's box is
 the one in front of its own; the window and the export put them together, and
 the last box, which no string uses, goes to the first string.
 
+`Battling`, the fighting game in the arena, has its text in its code: file 1-13,
+packed, with 134 strings in ASCII between `0xd8` and `0xb00`. They start on
+multiples of four, so the window shows each with its offset and the letters that
+fit. Its letters are a picture of their own, with digits, capitals and `! ' : - /`.
+
+The window also shows ten pictures with words in them, such as the menu's
+("Status", "Item", "New Game"). They are TIMs, listed in `D.PICTURES`, and
+"Export text" writes them as `.tim` files. The rooms have images of their own,
+which aren't in the list; the title screen is room 490.
+
 ## The files
 
 - `../common/reader.lua` reads little-endian numbers at byte offsets.
@@ -79,6 +89,7 @@ the last box, which no string uses, goes to the first string.
   `X.parseScript` splits an unpacked text into its strings, `X.buildScript` puts
   them together again, and `X.toView` and `X.fromView` convert to and from the
   form the editor shows, where a `<BOX>` line in front of each string has its size.
+  `X.plainStrings` and its two partners do the same for the arena's ASCII.
 - `xenogears-disc.lua` is the disc side: the file table, the list of rooms, and
   unpacking through `PCSX.Compression`.
 - `autoexec.lua` runs when Redux mounts the archive and draws the window.
@@ -89,8 +100,8 @@ the last box, which no string uses, goes to the first string.
 
 `tools/make-zip.sh xenogears.zip`, then load a Xenogears (USA) disc, mount the
 zip, and press "Scan disc". The list has the rooms first, then the other texts by
-directory, file and entry. "Apply" keeps an edit until the disc is scanned again,
-and "Export text" writes one file per text.
+directory, file and entry, then the pictures. "Apply" keeps an edit until the
+disc is scanned again, and "Export text" writes one file per entry of the list.
 
 ## Credits
 
