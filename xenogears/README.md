@@ -104,6 +104,11 @@ zip, and press "Scan disc". The list has the rooms first, then the other texts b
 directory, file and entry, then the pictures. "Apply" keeps an edit until the
 disc is scanned again, and "Export text" writes one file per entry of the list.
 
+"Apply" also gives an edited string a box that fits, unless you changed its box
+yourself. `X.boxSize` has the rule: the longest line, where a letter counts 2 or
+3, an item's name 18, a Gear's name 24. It gives the game's own box for 17287 of
+the 17454 strings in the rooms on Disc 1. A box the game made another size stays.
+
 ## Credits
 
 Nicolas "Pixel" Noble's translation tools from 2002 to 2004 gave the file table,

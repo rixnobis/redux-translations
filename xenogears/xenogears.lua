@@ -42,6 +42,55 @@ function X.codeLength(s, i)
     return kind == 0x03 and 4 or 3
 end
 
+-- The width and the lines of the box the game's own text has for a string: its
+-- longest line in units of four pixels, at least 3, and the most lines between
+-- two <NEW>. A code that prints a name or a number counts as the longest one.
+function X.boxSize(s)
+    local width, lines, longest, most = 0, 1, 3, 1
+    local i = 1
+    while i <= #s do
+        local c, n = s:byte(i), X.codeLength(s, i)
+        if c == 0 then break end
+        if c == 0x01 or c == 0x02 then
+            width, lines = 0, c == 0x01 and lines + 1 or 1
+        elseif c == 0x0f then
+            local kind, which = s:byte(i + 1), s:byte(i + 2)
+            if kind == 0x04 or kind == 0x05 and which and which < 11 then
+                width = width + 18
+            elseif kind == 0x05 or kind == 0x0a then
+                width = width + 24
+            elseif kind == 0x0c then
+                width = width + 14
+            elseif kind == 0x0f then
+                -- The game's text has no button names; five wide letters is the longest.
+                width = width + 15
+            end
+        elseif c >= 0x10 then
+            width = width + (c < 0x61 and 2 or 3)
+        end
+        longest, most = math.max(longest, width), math.max(most, lines)
+        i = i + n
+    end
+    return math.min(longest, 255), math.min(most, 255)
+end
+
+-- Gives each string of `edited` that differs from `script` a box that fits,
+-- unless its box was edited too or was another size than boxSize's already.
+-- Returns the number of boxes it changed.
+function X.fitBoxes(edited, script)
+    local count = 0
+    for i, line in ipairs(edited) do
+        local was = script[i]
+        local width, lines = X.boxSize(was.bytes)
+        if line.bytes ~= was.bytes and line.width == was.width and line.lines == was.lines
+            and width == was.width and lines == was.lines then
+            line.width, line.lines = X.boxSize(line.bytes)
+            if line.width ~= width or line.lines ~= lines then count = count + 1 end
+        end
+    end
+    return count
+end
+
 -- The strings of an unpacked text block, in order: { width, lines, bytes }.
 -- A string's bytes run up to where the next string starts, so the few left
 -- behind a terminator, and the few strings without one, stay as they are. Two

@@ -11,8 +11,8 @@ local XDisc = require 'xenogears-disc'
 
 -- What each disc has, so a text that is no longer found fails as well.
 local EXPECTED = {
-    { rooms = 643, roomStrings = 18182, others = 248, otherStrings = 15056, arenaStrings = 134, pictures = 10 },
-    { rooms = 180, roomStrings = 6154, others = 248, otherStrings = 15056, arenaStrings = 134, pictures = 10 },
+    { rooms = 643, roomStrings = 18182, fits = 17287, others = 248, otherStrings = 15056, arenaStrings = 134, pictures = 10 },
+    { rooms = 180, roomStrings = 6154, fits = 5856, others = 248, otherStrings = 15056, arenaStrings = 134, pictures = 10 },
 }
 
 local function main()
@@ -22,6 +22,7 @@ local function main()
     local disc = assert(XDisc.open(PCSX.getCurrentIso()))
     local dir = os.getenv('XENOGEARS_EXPORT')
     local rooms, empty, absent, strings, raw = 0, 0, 0, 0, 0
+    local boxes, fits = 0, 0
     local function check(name, script, bytes, shifted)
         local function build(s) return X.buildScript(shifted and X.shiftBoxes(s, -1) or s) end
         strings = strings + #script
@@ -49,6 +50,13 @@ local function main()
             else
                 rooms = rooms + 1
                 check(string.format('%03d', i), script, bytes)
+                for _, line in ipairs(script) do
+                    if #line.bytes > 0 and line.bytes:byte() ~= 0 then
+                        local width, lines = X.boxSize(line.bytes)
+                        boxes = boxes + 1
+                        if width == line.width and lines == line.lines then fits = fits + 1 end
+                    end
+                end
             end
         end
     end
@@ -66,6 +74,17 @@ local function main()
     print(string.format('%d other texts; %d strings; %d bytes without a table entry', #others, strings, raw))
     expect('others', #others)
     expect('otherStrings', strings)
+    print(string.format('%d of %d boxes in the rooms fit their text', fits, boxes))
+    expect('fits', fits)
+    local function resized(width)
+        local was = { { width = 8, lines = 1, bytes = '\x3d\x3e\x3f\x40\0' } }
+        local edited = { { width = width, lines = 1, bytes = '\x3d\x3e\x3f\x40\x41\1\x3d\0' } }
+        return X.fitBoxes(edited, was), edited[1].width, edited[1].lines
+    end
+    local count, width, lines = resized(8)
+    assert(count == 1 and width == 10 and lines == 2, 'an edited string got no box that fits')
+    count, width, lines = resized(20)
+    assert(count == 0 and width == 20 and lines == 1, 'a box edited by hand was changed')
     local code, plain = disc:arena()
     local view = X.plainToView(plain)
     assert(assert(X.plainFromView(code, plain, view)) == code, 'arena: plainFromView differs')
