@@ -1,0 +1,117 @@
+-- The room and script formats of Xenogears, on plain strings: nothing here
+-- reads a disc or calls Redux.
+--
+--   local script = X.parseScript(bytes)       -- nil for a room without text
+--   local view = X.toView(script)             -- what the editor decodes
+--   local again = X.buildScript(X.fromView(view))
+--
+-- A room file starts with a 0x154-byte header. Nine parts follow, each packed
+-- on its own. The header has their unpacked sizes at 0x10c and their offsets
+-- at 0x130, one 32-bit word per part; part 7 is the text.
+--
+-- The unpacked text is
+--   uint32_t last;                 number of strings minus one
+--   uint16_t offsets[last + 1];    from the start of this block
+--   struct { uint8_t width, lines; } boxes[last + 1];
+--   uint8_t text[];
+-- and a room without text has 0xffff in `last`. A box is as wide as its longest
+-- line, counted in units of four pixels.
+
+local reader = require 'reader'
+
+local X = {}
+
+X.PARTS, X.TEXT_PART = 9, 7
+X.SIZES, X.OFFSETS, X.HEADER = 0x10c, 0x130, 0x154
+X.NO_TEXT = 0xffff
+X.MARK = '\4'
+
+-- Offset and unpacked size of part `i` (0..8), from a room's header.
+function X.part(header, i)
+    return reader.u32(header, X.OFFSETS + i * 4), reader.u32(header, X.SIZES + i * 4)
+end
+
+-- Bytes the code at position `i` (1-based) of `s` takes. An item name (0F 04)
+-- has no parameter, and 0F 03 has two.
+function X.codeLength(s, i)
+    local c = s:byte(i)
+    if c >= 0xfe then return 2 end
+    if c ~= 0x0f then return 1 end
+    local kind = s:byte(i + 1)
+    if kind == 0x04 or kind == 0x0b then return 2 end
+    return kind == 0x03 and 4 or 3
+end
+
+-- The strings of an unpacked text block, in order: { width, lines, bytes }.
+-- A string's bytes run up to where the next string starts, so the few left
+-- behind a terminator, and the few strings without one, stay as they are. Two
+-- strings at the same offset make the first one empty.
+function X.parseScript(s)
+    local last = reader.u32(s, 0)
+    if last == X.NO_TEXT then return nil end
+    local count = last + 1
+    local script = {}
+    local boxes = 4 + count * 2
+    for i = 1, count do
+        local from = reader.u16(s, 4 + (i - 1) * 2)
+        local to = i < count and reader.u16(s, 4 + i * 2) or #s
+        if from < boxes + count * 2 or to < from or to > #s then
+            return nil, string.format('string %d runs from %d to %d', i - 1, from, to)
+        end
+        script[i] = {
+            width = s:byte(boxes + i * 2 - 1),
+            lines = s:byte(boxes + i * 2),
+            bytes = s:sub(from + 1, to),
+        }
+    end
+    return script
+end
+
+-- The unpacked text block for a list of strings, the reverse of parseScript.
+function X.buildScript(script)
+    local offsets, boxes, text = {}, {}, {}
+    local at = 4 + #script * 4
+    for i, line in ipairs(script) do
+        if at > 0xffff then return nil, string.format('string %d starts past 64 KB', i - 1) end
+        offsets[i] = reader.w16(at)
+        boxes[i] = string.char(line.width, line.lines)
+        text[i] = line.bytes
+        at = at + #line.bytes
+    end
+    return reader.w32(#script - 1) .. table.concat(offsets) .. table.concat(boxes) .. table.concat(text)
+end
+
+-- The strings one after another, each behind a mark, its lines and its width.
+-- Code 04 is not one of the game's, so the text table can name the mark.
+function X.toView(script)
+    local out = {}
+    for i, line in ipairs(script) do
+        out[i] = X.MARK .. string.char(line.lines, line.width) .. line.bytes
+    end
+    return table.concat(out)
+end
+
+function X.fromView(view)
+    local script = {}
+    local i, from = 1, 1
+    local function finish()
+        if #script > 0 then script[#script].bytes = view:sub(from, i - 1) end
+    end
+    while i <= #view do
+        if view:sub(i, i) == X.MARK then
+            if i + 2 > #view then return nil, 'a box without its size at the end' end
+            finish()
+            script[#script + 1] = { lines = view:byte(i + 1), width = view:byte(i + 2) }
+            i = i + 3
+            from = i
+        elseif #script == 0 then
+            return nil, 'text in front of the first box'
+        else
+            i = math.min(i + X.codeLength(view, i), #view + 1)
+        end
+    end
+    finish()
+    return script
+end
+
+return X

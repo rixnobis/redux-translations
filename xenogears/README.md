@@ -1,0 +1,85 @@
+# Xenogears (USA), file by file
+
+This folder reads the game's dialogue out of its packed room files and shows it
+as text. It doesn't write a disc yet: an edited text packs to another size, and
+what has to move then is the next step.
+
+## How the game stores its text
+
+The disc's directory names two files, `SYSTEM.CNF` and the executable
+(`SLUS_006.64` on Disc 1, `SLUS_006.69` on Disc 2). All others are in a file
+table of the game's own, at sector 24:
+
+- seven bytes per file, a 24-bit sector and a signed 32-bit size in bytes. A
+  negative size opens a subdirectory and is minus the number of files in it;
+- sector 40 has the first file of each directory, as 16-bit numbers counting
+  from one. Directory 4 is the field;
+- the executable carries a copy of both, at `0x804` and `0x8804`. The game reads
+  the ones at sectors 24 and 40 when it starts.
+
+The field has 730 rooms, two files each: the room, then its images. Disc 2 has
+205 of them, byte for byte the same as on Disc 1, and a 24-byte placeholder for
+each of the others.
+
+A room file is a 0x154-byte header and nine parts, each packed on its own. The
+header has the unpacked sizes at `0x10c` and the offsets at `0x130`, one 32-bit
+number per part. Part 7 is the text.
+
+A packed part is a 32-bit number, then LZSS: a byte of eight flags, lowest bit
+first, and for each flag either a byte to copy or two bytes naming 3 to 18
+earlier ones, up to 4095 back. The number is where the game's unpacker stops. It
+looks at it once per eight flags and only stops when the two are equal, so the
+number is the unpacked size plus the unused flags of the last byte.
+
+Unpacked, the text is the number of strings minus one (32 bits), a 16-bit offset
+for each, a width and a height in bytes for each, and the strings. Widths count
+units of four pixels: a narrow letter takes two, a wide one three. 643 rooms have
+text, 18182 strings in all.
+
+`xenogears.tbl` names the codes:
+
+| Code | In the editor | |
+|---|---|---|
+| `00` | `<END>` | end of the string |
+| `01` | a new line | |
+| `02` | `<NEW>` | waits for a button, then clears the box |
+| `0F 00 n` | `<PAUSE n>` | waits |
+| `0F 01 n` | `<SPEED n>` | letters per step; 0 goes back to the speed before |
+| `0F 02 n` | `<CLOSE n>` | waits, then closes the box |
+| `0F 04` | `<ITEM>` | the name of an item, without a parameter |
+| `0F 05 n` | `<NAME n>` | the name of a character or Gear: 1 Elly, 2 Citan, 11 Weltall, 128 to 130 the party |
+| `0F 0A n`, `0F 0C n` | `<VALUE n>`, `<VALUE12 n>` | a number the room's script sets |
+| `0F 0D n` | `<CHOICE n>` | closes like `<CLOSE n>`, used behind choices |
+| `0F 0E n` | `<SLOW n>` | one letter every n steps |
+| `0F 0F n` | `<BUTTON n>` | the name of a button |
+
+Some test rooms still have Japanese text. Its kana are in the font, its kanji are
+not and show as `<KANJI>`.
+Redux's own font has no kana, so the window shows `?` for them; the exported text
+has them.
+
+## The files
+
+- `../common/reader.lua` reads little-endian numbers at byte offsets.
+- `xenogears.lua` is the format of rooms and text, on plain strings:
+  `X.parseScript` splits an unpacked text into its strings, `X.buildScript` puts
+  them together again, and `X.toView` and `X.fromView` convert to and from the
+  form the editor shows, where a `<BOX>` line in front of each string has its size.
+- `xenogears-disc.lua` is the disc side: the file table, the list of rooms, and
+  unpacking through `PCSX.Compression`.
+- `autoexec.lua` runs when Redux mounts the archive and draws the window.
+- `disc-test.lua` takes every room of a disc to text and back.
+- `tools/make-zip.sh` assembles the archive.
+
+## Trying it
+
+`tools/make-zip.sh xenogears.zip`, then load a Xenogears (USA) disc, mount the
+zip, and press "Scan disc". "Apply" keeps an
+edit until the disc is scanned again, and "Export text" writes one file per room.
+
+## Credits
+
+Nicolas "Pixel" Noble's translation tools from 2002 to 2004 gave the file table,
+the room header and most of the encoding. [Noah](https://github.com/yaz0r/Noah)
+(MIT, Noah authors) gave the directories and a first reading of the control
+codes. What is written here was then checked on both discs and in the executable.
