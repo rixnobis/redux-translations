@@ -67,6 +67,32 @@ function X.parseScript(s)
     return script
 end
 
+-- Whether `s` can be an unpacked text block: its offsets are in order, start
+-- right behind the boxes and stay inside.
+function X.isScript(s)
+    if #s < 9 then return false end
+    local count = reader.u32(s, 0) + 1
+    if count > 0x1000 or 4 + count * 4 >= #s or reader.u16(s, 4) ~= 4 + count * 4 then return false end
+    return X.parseScript(s) ~= nil and reader.u16(s, 2 + count * 2) < #s
+end
+
+-- Offset and size of each entry of an archive, a count and one 32-bit offset per
+-- entry in front of the data. Returns nil when `s` can't be one.
+function X.entries(s)
+    if #s < 8 then return nil end
+    local count = reader.u32(s, 0)
+    if count == 0 or 4 + count * 4 > #s then return nil end
+    local entries, from = {}, 4 + count * 4
+    for i = 1, count do
+        local at = reader.u32(s, i * 4)
+        if at < from or at > #s then return nil end
+        if i > 1 then entries[i - 1].size = at - entries[i - 1].offset end
+        entries[i] = { offset = at, size = #s - at }
+        from = at
+    end
+    return entries
+end
+
 -- The unpacked text block for a list of strings, the reverse of parseScript.
 function X.buildScript(script)
     local offsets, boxes, text = {}, {}, {}

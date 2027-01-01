@@ -58,6 +58,15 @@ not and show as `<KANJI>`.
 Redux's own font has no kana, so the window shows `?` for them; the exported text
 has them.
 
+## Text outside the rooms
+
+The names, the menus, the battles' dialogue and some descriptions are text blocks
+of the same format, in archives: a count, a 32-bit offset for each entry, and
+the entries, plain or packed. `D.OTHER_TEXTS` in `xenogears-disc.lua` lists the
+files, 172 texts with 10195 strings. Some of it is on the disc more than once:
+most name tables are in 1-7 and again in 18-4. Each enemy's own script also has
+text, in a format this folder doesn't read.
+
 ## The files
 
 - `../common/reader.lua` reads little-endian numbers at byte offsets.
@@ -74,8 +83,9 @@ has them.
 ## Trying it
 
 `tools/make-zip.sh xenogears.zip`, then load a Xenogears (USA) disc, mount the
-zip, and press "Scan disc". "Apply" keeps an
-edit until the disc is scanned again, and "Export text" writes one file per room.
+zip, and press "Scan disc". The list has the rooms first, then the other texts by
+directory, file and entry. "Apply" keeps an edit until the disc is scanned again,
+and "Export text" writes one file per text.
 
 ## Credits
 
