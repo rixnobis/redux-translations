@@ -152,4 +152,50 @@ function X.fromView(view)
     return script
 end
 
+-- The arena's text is plain ASCII between its code: each string starts on a
+-- multiple of four and ends in a zero. Returns { at, room, text } for
+-- the strings in `s` from `from` up to `stop`, where `room` is the most letters
+-- that fit. File names such as "ply_01" and bare formats are not in the list.
+function X.plainStrings(s, from, stop)
+    local out = {}
+    local at = from
+    while at < stop do
+        local text = s:match('^([ -~]+)%z', at + 1)
+        local size = 4
+        if text then
+            size = math.ceil((#text + 1) / 4) * 4
+            if text:find('%u%u') then
+                out[#out + 1] = { at = at, room = size - 1, text = text }
+            end
+        end
+        at = at + size
+    end
+    return out
+end
+
+-- One string per line, behind its offset and its room.
+function X.plainToView(strings)
+    local out = {}
+    for i, t in ipairs(strings) do out[i] = string.format('%04x %2d %s\n', t.at, t.room, t.text) end
+    return table.concat(out)
+end
+
+-- `s` with the strings of an edited view, or nil and a message.
+function X.plainFromView(s, strings, view)
+    local i = 0
+    if view:sub(-1) ~= '\n' then view = view .. '\n' end
+    for line in view:gmatch('([^\n]*)\n') do
+        i = i + 1
+        local t = strings[i]
+        local text = t and line:match('^' .. string.format('%04x %2d ', t.at, t.room) .. '(.*)$')
+        if not text then return nil, string.format('line %d has another offset or room', i) end
+        if #text > t.room then return nil, string.format('%04x: %d letters, %d fit', t.at, #text, t.room) end
+        -- What the compiler left behind the old string's zero stays.
+        text = text .. string.rep('\0', math.max(#t.text - #text, 0) + 1)
+        s = s:sub(1, t.at) .. text .. s:sub(t.at + #text + 1)
+    end
+    if i ~= #strings then return nil, string.format('%d lines, this text has %d', i, #strings) end
+    return s
+end
+
 return X

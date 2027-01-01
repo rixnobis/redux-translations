@@ -8,7 +8,7 @@
 -- others are in a table at sector 24: seven bytes per entry, a 24-bit sector
 -- and a signed 32-bit size in bytes. Sector 40 has the number of the first
 -- entry of each directory, as 16-bit numbers counting from one. The executable
--- carries a copy of both, at 0x804 and 0x8804.
+-- carries a copy of both, at 0x804 and 0x8804, and that is the one the game uses.
 --
 -- A negative size opens a subdirectory and is minus the number of its files.
 -- Directory 4 is the field; its rooms are the 1460 files behind the entry with
@@ -142,6 +142,24 @@ local function unpackEntry(s)
     return ok and #plain == stop and plain or nil
 end
 
+-- The battling game of the arena is code with its text in it, in ASCII.
+D.ARENA = { name = 'Battling', directory = 1, file = 13, from = 0xd8, stop = 0xb00 }
+
+-- Pictures with words in them: TIMs, in an unpacked file or archive entry, `at`
+-- its start. 16-1 is on the disc again as 36-38.
+D.PICTURES = {
+    { name = 'Menu words', directory = 16, file = 1, part = 1, at = 0x5498 },
+    { name = 'Gear and Walk', directory = 16, file = 1, part = 1, at = 0x6180 },
+    { name = 'Memory card', directory = 16, file = 1, part = 1, at = 0x9420 },
+    { name = 'Menu letters', directory = 16, file = 1, part = 1, at = 0x2fd0 },
+    { name = 'Battle letters', directory = 18, file = 2, part = 2, at = 0xe64 },
+    { name = 'Battling letters', directory = 48, file = 5, at = 0x5198 },
+    { name = 'Battling, analog mode', directory = 48, file = 5, at = 0x47d14 },
+    { name = 'Opening credits', directory = 4, file = 172 },
+    { name = 'The end', directory = 4, file = 2129 },
+    { name = 'Project Noah', directory = 4, file = 2130 },
+}
+
 -- Every text of OTHER_TEXTS and the enemies: a name, where it is, its strings,
 -- and its bytes. `shifted` texts go through X.shiftBoxes(script, -1) before
 -- X.buildScript.
@@ -182,6 +200,37 @@ function Disc:otherTexts()
             name = 'Enemies', where = string.format('%d-%d', D.ENEMY_DIRECTORY, i), shifted = true,
             script = X.shiftBoxes(X.parseScript(bytes)), bytes = bytes,
         }
+    end
+    return found
+end
+
+-- The unpacked arena code and its strings, for X.plainToView.
+function Disc:arena()
+    local a = D.ARENA
+    local code = assert(unpackEntry(self:readFile(a.directory, a.file)), 'the arena does not unpack')
+    return code, X.plainStrings(code, a.from, a.stop)
+end
+
+-- The PICTURES: a name, where it is, and the bytes from the TIM's start.
+function Disc:pictures()
+    local found = {}
+    for i, p in ipairs(D.PICTURES) do
+        local data = self:readFile(p.directory, p.file)
+        local where = string.format('%d-%d', p.directory, p.file)
+        if p.part then
+            local e = assert(X.entries(data), where .. ' is not an archive')[p.part + 1]
+            data = data:sub(e.offset + 1, e.offset + e.size)
+            where = where .. '-' .. p.part
+        end
+        if p.at then
+            data = assert(unpackEntry(data), where .. ' does not unpack')
+            where = string.format('%s-%x', where, p.at)
+        end
+        data = data:sub((p.at or 0) + 1)
+        -- Each of a TIM's two blocks, palette and pixels, starts with its size.
+        assert(reader.u32(data, 0) == 0x10 and reader.u32(data, 4) & 8 ~= 0, where .. ' is not a TIM with a palette')
+        local pixels = 8 + reader.u32(data, 8)
+        found[i] = { name = p.name, where = where, bytes = data:sub(1, pixels + reader.u32(data, pixels)) }
     end
     return found
 end
