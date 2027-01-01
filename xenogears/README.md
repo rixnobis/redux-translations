@@ -64,8 +64,12 @@ The names, the menus, the battles' dialogue and some descriptions are text block
 of the same format, in archives: a count, a 32-bit offset for each entry, and
 the entries, plain or packed. `D.OTHER_TEXTS` in `xenogears-disc.lua` lists the
 files, 172 texts with 10195 strings. Some of it is on the disc more than once:
-most name tables are in 1-7 and again in 18-4. Each enemy's own script also has
-text, in a format this folder doesn't read.
+most name tables are in 1-7 and again in 18-4.
+
+Directory 13 has 76 enemy files, every second one of it. A 16-bit number at byte
+48 is where the text starts, and it runs to the end: 64 strings, with the enemies'
+names in 1 to 8 and what they say behind them. In these files a string's box is
+the one in front of its own.
 
 ## The files
 

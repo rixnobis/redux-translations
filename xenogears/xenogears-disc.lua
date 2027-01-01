@@ -127,6 +127,11 @@ function Disc:readFile(directory, i)
     return readSectors(self.iso, sector, size)
 end
 
+-- The enemies: every second file of directory 13, its text at the offset in byte
+-- 48 and up to the end. The names are strings 1 to 8. Unlike everywhere else,
+-- the box of a string is the one in front of its own.
+D.ENEMY_DIRECTORY, D.ENEMY_TEXT = 13, 48
+
 -- An entry is packed if the number in front of it is where unpacking ends. The
 -- unused flags at the end read on into what follows, so zeros follow here.
 local function unpackEntry(s)
@@ -137,7 +142,8 @@ local function unpackEntry(s)
     return ok and #plain == stop and plain or nil
 end
 
--- Every text of OTHER_TEXTS: a name, where it is, its strings, and its bytes.
+-- Every text of OTHER_TEXTS and the enemies: a name, where it is, its strings,
+-- and its bytes.
 function Disc:otherTexts()
     local found = {}
     for _, t in ipairs(D.OTHER_TEXTS) do
@@ -165,6 +171,15 @@ function Disc:otherTexts()
                 end
             end
         end
+    end
+    local _, files = self:entry(reader.s16(self.directories, D.ENEMY_DIRECTORY * 2))
+    for i = 2, -files, 2 do
+        local data = self:readFile(D.ENEMY_DIRECTORY, i)
+        local bytes = data:sub(reader.u16(data, D.ENEMY_TEXT) + 1)
+        assert(X.isScript(bytes), 'enemy file ' .. i .. ' has no text')
+        found[#found + 1] = {
+            name = 'Enemies', where = string.format('%d-%d', D.ENEMY_DIRECTORY, i), script = X.parseScript(bytes), bytes = bytes,
+        }
     end
     return found
 end
