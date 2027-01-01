@@ -31,6 +31,8 @@ local function scan()
             local edited, err = X.fromView(view)
             if not edited then return err end
             if #edited ~= #script then return string.format('%d strings, this text has %d', #edited, #script) end
+            local boxes = X.fitBoxes(edited, X.fromView(room.view))
+            return nil, X.toView(edited), boxes
         end
         state.rooms[#state.rooms + 1] = room
     end
@@ -84,11 +86,16 @@ local function viewer(room)
             table = room.table,
             -- An edit stays in memory, for "Export text".
             onSave = function(view)
-                local err = room.check(view)
+                local err, fitted, boxes = room.check(view)
                 if err then
                     state.info = 'not kept: ' .. err
-                else
-                    room.view, state.info = view, 'kept'
+                    return
+                end
+                room.view, state.info = fitted or view, 'kept'
+                if boxes and boxes > 0 then
+                    -- The text on screen still has the old boxes: open it again.
+                    state.viewers[room.key] = nil
+                    state.info = string.format('kept, boxes resized to fit: %d', boxes)
                 end
             end,
         })
