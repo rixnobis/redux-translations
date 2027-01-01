@@ -355,7 +355,7 @@ local function setEntry(index, i, lba, size)
 end
 
 
--- Gives each rebuilt file ({ i, data }) its lba and size: the first space
+-- Gives each rebuilt file ({ i, data }, or { i, file, size }) its lba and size: the first space
 -- among those the originals leave that holds it, in index order, or the next
 -- sectors from binEnd on. Neighbouring originals make one space. Returns the
 -- files and the first sector after them.
@@ -374,7 +374,7 @@ local function place(files, entries, binEnd)
     end
     local placed, next = {}, binEnd
     for _, f in ipairs(files) do
-        f.size = sectors(#f.data)
+        f.size = f.size or sectors(#f.data)
         for _, s in ipairs(merged) do
             if s.size >= f.size then
                 f.lba = s.lba
@@ -431,6 +431,10 @@ end
 -- line per rebuilt room and per menu file. options.menu overrides
 -- build.menuFiles() ({ips=, tim=}, or false for no menu change);
 -- options.disc2 is USA disc 2 (PCSX.openIso), for one image of both discs;
+-- options.voices is the two Japanese discs, { disc 1, disc 2 }, whose voices take
+-- the place of the English ones (undub.lua);
+-- options.limit is the most sectors the image may have; without it, the report says
+-- when it is too long;
 -- options.step is called with the share done, 0 to 1, after each file that was
 -- rebuilt, and once with 1 before the image is written. It can yield.
 function build.disc(iso, db, out, report, options)
@@ -442,6 +446,19 @@ function build.disc(iso, db, out, report, options)
     if disc2 then
         local d = VP.vfs.identify(disc2)
         if not d or d.region ~= 'US' or d.disc ~= 2 then return nil, 'the second disc is not Valkyrie Profile USA disc 2' end
+    end
+    local voices = { files = {}, archives = {}, expected = {} }
+    if options and options.voices then
+        for n = 1, 2 do
+            local d = VP.vfs.identify(options.voices[n])
+            if not d or d.region ~= 'JP' or d.disc ~= n then return nil, 'not Valkyrie Profile Japan disc ' .. n end
+        end
+        voices = VP.undub.voices(options.voices)
+    end
+    local function lacksVoice(i) return voices.expected[i] and not voices.files[i] and not voices.archives[i] end
+    local function voiceFile(v) return v.iso:open(v.lba, v.size * SECTOR, 'M2_FORM1') end
+    local function withVoices(i, bytes)
+        return VP.undub.merge(i, bytes, tostring(voiceFile(voices.archives[i]):read(voices.archives[i].size * SECTOR)))
     end
     local reader = iso:createReader()
     local binFile = reader:open('VALKYRIE.BIN;1')
@@ -468,6 +485,7 @@ function build.disc(iso, db, out, report, options)
             local rebuild = kind == 'arm' and build.room or build[kind]
             local okR, bytes, problems = pcall(rebuild, file, db)
             if not okR then return nil, string.format('%s %d: %s', kind == 'arm' and 'room' or kind, i, tostring(bytes)) end
+            if voices.archives[i] then bytes = withVoices(i, bytes or file) end
             if bytes then
                 rebuilt[#rebuilt + 1] = { i = i, data = bytes, what = (kind == 'arm' and 'room' or kind) .. ' ' .. i,
                     note = string.format(', %d fit problem(s)', #problems) }
@@ -500,6 +518,23 @@ function build.disc(iso, db, out, report, options)
     end
     local summary = string.format('%d file(s) rebuilt, %d sector(s) after the original data', #rebuilt, next - binEnd)
 
+    -- The voices only go where voices were, and then after the rooms.
+    local spoken, missing = {}, nil
+    for i, entry in pairs(VP.globals.index.entries) do
+        if entry.size > 0 and lacksVoice(i) then missing = i end
+        local voice = entry.size > 0 and voices.files[i]
+        if voice then spoken[#spoken + 1] = { i = i, file = voiceFile(voice), size = voice.size } end
+    end
+    if missing then return nil, 'the Japanese discs have no voice for file ' .. missing end
+    table.sort(spoken, function(a, b) return a.i < b.i end)
+    local voiceCount, first = #spoken, next
+    spoken, next = place(spoken, VP.globals.index.entries, next)
+    for _, f in ipairs(spoken) do
+        index = setEntry(index, f.i, f.lba, f.size)
+        placed[#placed + 1] = f
+    end
+    local voiceSectors = next - first
+
     -- Disc 2 is read after everything else: its index replaces disc 1's.
     if disc2 then
         local entries, isos = VP.globals.index.entries, VP.globals.isos
@@ -508,15 +543,31 @@ function build.disc(iso, db, out, report, options)
         if not okF then return nil, 'disc 2: ' .. tostring(files) end
         local first = next
         for _, f in ipairs(files) do
-            index = setEntry(index, f.i, next, f.size)
-            placed[#placed + 1] = { lba = next, size = f.size, file = disc2:open(f.lba, f.size * SECTOR, 'M2_FORM1') }
-            next = next + f.size
+            if lacksVoice(f.i) then return nil, 'the Japanese discs have no voice for file ' .. f.i end
+            local voice = voices.files[f.i]
+            f.file = disc2:open(f.lba, f.size * SECTOR, 'M2_FORM1')
+            if voice then
+                f.file, f.size, voiceCount = voiceFile(voice), voice.size, voiceCount + 1
+            elseif voices.archives[f.i] then
+                f.data = withVoices(f.i, tostring(f.file:read(f.size * SECTOR)))
+                f.file, f.size = nil, sectors(#f.data)
+            end
+            f.lba, next = next, next + f.size
+            index = setEntry(index, f.i, f.lba, f.size)
+            placed[#placed + 1] = f
         end
         summary = summary .. string.format('; disc 2: %d files, %d sectors', #files, next - first)
+    end
+    if options and options.voices then
+        summary = summary .. string.format('; %d Japanese voices, %d sectors of them after the rooms', voiceCount, voiceSectors)
     end
     local length = next + TAIL_PAD
     summary = summary .. string.format('; image: %d sectors, %d:%02d%s', length, math.floor(length / 4500), math.floor(length / 75) % 60,
         length > 360000 and ', too long for an 80-minute disc' or length > 333000 and ', needs an 80-minute disc' or '')
+
+    if options and options.limit and length > options.limit then
+        return nil, string.format('the image would have %d sectors, and a disc has %d', length, options.limit)
+    end
 
     local builder = PCSX.isoBuilder(out)
     if builder:failed() then return nil, 'cannot write the output file' end

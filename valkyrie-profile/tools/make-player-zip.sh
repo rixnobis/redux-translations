@@ -17,7 +17,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 for m in boot player base64 constants filemap font languages fontedit index text disasm scripts room arcgfx \
-    carc cscript slz utils vfs tdb preview build disc-font glyph-places; do
+    carc cscript slz utils vfs tdb preview undub build disc-font glyph-places; do
     cp "$here/$m.lua" "$stage/"
 done
 cp "$here/player-autoexec.lua" "$stage/autoexec.lua"
