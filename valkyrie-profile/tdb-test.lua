@@ -462,6 +462,12 @@ test('glyphs', function()
     eq(added, 1, 'edited é appended to the room font')
     eq(out[1].tokens[1].g, 1, 'e keeps the room glyph')
     eq(out[1].tokens[2].g, 3, 'é uses the appended glyph')
+    -- New glyphs are appended in the order of the pointers, in any order the table has them.
+    local spread = {}
+    for i, ch in ipairs({ 'a', 'b', 'c', 'd', 'f', 'g', 'h', 'i' }) do spread[1000 - 100 * i] = { tokens = chars(ch) } end
+    local order = {}
+    for idx, row in pairs((VP.preview.resolveChars(spread, fontBytes))) do order[row.tokens[1].g] = idx end
+    eq(table.concat(order, ' ', 3, 10), '200 300 400 500 600 700 800 900', 'glyphs appended in pointer order')
     -- The web preview draws the edited glyph; the language set's draws the old one.
     local edPng = VP.glyphs.pagePng(nil, { 'é' }, db:charset())
     local basePng = VP.glyphs.pagePng(nil, { 'é' }, VP.languages.charset('fr'))
